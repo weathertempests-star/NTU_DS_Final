@@ -8,3 +8,8 @@ node_modules/
 __pycache__/
 logs/
 app/data_cache_small/
+.python-version
+.pytest_cache/
+
+**result**
+.pytest_tmp/

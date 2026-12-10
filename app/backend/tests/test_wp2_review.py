@@ -39,12 +39,22 @@ def small_config(monkeypatch):
     monkeypatch.setattr(config, "DATA_CACHE_DIR", SMALL_CACHE)
 
 
+LOOPBACK = ("127.0.0.1", "::1")   # Windows 的 asyncio 事件迴圈用本機 socketpair 建立自我管道
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
-    """任何連線嘗試都直接失敗：WP2 的路徑不可連網。"""
+    """任何對外連線嘗試都直接失敗：WP2 的路徑不可連網（只放行本機 loopback）。"""
+    real_connect = socket.socket.connect
+
     def refuse(*a, **k):
         raise AssertionError("network access attempted")
-    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+    def connect(self, addr, *a, **k):
+        if isinstance(addr, tuple) and addr and addr[0] in LOOPBACK:
+            return real_connect(self, addr, *a, **k)
+        refuse()
+    monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket, "create_connection", refuse)
 
 

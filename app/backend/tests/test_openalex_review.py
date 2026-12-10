@@ -17,12 +17,22 @@ from app.backend.tests.test_openalex import (FAKE_KEY, aid_of, insert, ok_resp, 
                                              run_crawl, work_json)
 
 
+LOOPBACK = ("127.0.0.1", "::1")   # Windows 的 asyncio 事件迴圈用本機 socketpair 建立自我管道
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
-    """禁止真正的網路連線（MockTransport 不會走到 socket）。"""
+    """禁止真正的對外網路連線（MockTransport 不會走到 socket；只放行本機 loopback）。"""
+    real_connect = socket.socket.connect
+
     def boom(*a, **k):
         raise AssertionError("unit test tried to open a network connection")
-    monkeypatch.setattr(socket.socket, "connect", boom)
+
+    def connect(self, addr, *a, **k):
+        if isinstance(addr, tuple) and addr and addr[0] in LOOPBACK:
+            return real_connect(self, addr, *a, **k)
+        boom()
+    monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", boom)
     monkeypatch.setattr(socket, "create_connection", boom)
     monkeypatch.setattr(socket, "getaddrinfo", boom)

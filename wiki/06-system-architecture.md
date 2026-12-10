@@ -106,15 +106,24 @@ app/backend/
 ## 執行方式
 
 ```bash
-# 後端（在 Final/app/ 資料夾）
-python -m venv .venv && .venv\Scripts\activate
-pip install fastapi uvicorn numpy faiss-cpu httpx python-dotenv
-set OPENALEX_API_KEY=你的key
-uvicorn backend.main:app --port 8000
+# 一次性準備（在 Final/ 根目錄；Windows 用 .venv\Scripts\activate，Linux/macOS 用 source .venv/bin/activate）
+pip install numpy faiss-cpu fastapi uvicorn httpx python-dotenv pydantic anthropic pytest
+cp .env.example .env                                   # 填 ANTHROPIC_API_KEY；OPENALEX_API_KEY 選填
+python -m app.backend.scripts.prepare_data Dataset/arxiv app/data_cache
+python -m app.backend.openalex.crawler --label cs.CL   # 引用證據徽章與重要程度需要；免費、可續抓
 
-# 前端（在 Final/app/frontend/ 資料夾）
+# 後端（在 Final/ 根目錄，不是 app/）
+uvicorn app.backend.main:app --port 8000
+
+# 前端（在 Final/app/frontend/）
 npm install
-npm run dev
+npm run dev              # http://localhost:5173，/api 代理到 8000
+npm run dev:mock         # 不需後端（--mode mock，Windows / Linux 皆可）
+
+# 測試
+python -m pytest app/backend/tests -q                   # 需先用 make_subset + prepare_data 建 arxiv_small / data_cache_small
+cd app/frontend && npx playwright test                  # mock 版 E2E
+cd app/frontend && npx playwright test -c playwright.real.config.js   # 真實後端 E2E（先啟動 uvicorn）
 ```
 
-後端需在 RAM 足夠（建議 ≥ 16 GB）的本機執行，並能連到 OpenAlex。
+後端需在 RAM 足夠（建議 ≥ 16 GB）的本機執行，並能連到 OpenAlex。Windows 可直接執行（`os.pread`、symlink、CRLF 已做相容處理）。

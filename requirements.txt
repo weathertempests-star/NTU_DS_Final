@@ -1,0 +1,14 @@
+# 後端（app/backend）與測試需要的套件；在 repo 根目錄執行：pip install -r requirements.txt
+# 測試通過：Python 3.11、3.13；anthropic 需為使用 httpx2 的 2.x 版
+numpy>=2.0
+fastapi>=0.115
+uvicorn>=0.30
+pydantic>=2.7
+python-dotenv>=1.0
+httpx>=0.29          # OpenAlex 爬蟲、FastAPI TestClient
+anthropic>=2.19      # LLM 功能（L1–L5）
+httpx2>=2.18         # anthropic SDK 的 HTTP 層；測試直接 import
+pytest>=8.0
+
+# Part II 的 benchmark／方法腳本（Term_Project_Part_II_*.py、partc/）需要；只跑 Web 應用可省略
+faiss-cpu>=1.16

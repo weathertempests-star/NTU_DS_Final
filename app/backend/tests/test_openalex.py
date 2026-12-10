@@ -4,6 +4,7 @@
 """
 import asyncio
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -31,7 +32,10 @@ def oa(tmp_path, monkeypatch):
     cdir = tmp_path / "cache"
     cdir.mkdir()
     for f in LINKED:
-        (cdir / f).symlink_to(SMALL_CACHE / f)
+        try:
+            (cdir / f).symlink_to(SMALL_CACHE / f)
+        except OSError:                 # Windows 未開開發人員模式時不能建 symlink，改複製
+            shutil.copy2(SMALL_CACHE / f, cdir / f)
     monkeypatch.setattr(config, "DATA_CACHE_DIR", cdir)
     store.reset_cache()
     yield type("OA", (), {"config": config, "common": common, "crawler": crawler,

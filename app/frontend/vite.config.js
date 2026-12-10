@@ -1,4 +1,5 @@
-// Vite 設定：/api 代理到後端；VITE_USE_MOCK=1 時改由內建 mock 中介層回應
+// Vite 設定：/api 代理到後端；`--mode mock` 或 VITE_USE_MOCK=1 時改由內建 mock 中介層回應
+// （--mode mock 不需設環境變數，Windows／Linux 都能用）
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { handle } from './mock/server.js'
@@ -24,7 +25,7 @@ function mockPlugin() {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const useMock = env.VITE_USE_MOCK === '1' || process.env.VITE_USE_MOCK === '1'
+  const useMock = mode === 'mock' || env.VITE_USE_MOCK === '1' || process.env.VITE_USE_MOCK === '1'
   return {
     plugins: [vue(), ...(useMock ? [mockPlugin()] : [])],
     server: {

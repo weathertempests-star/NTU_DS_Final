@@ -60,7 +60,7 @@ def main(dataset: Path, out: Path) -> None:
     np.save(out / "line_offsets.npy", np.asarray(offsets, dtype=np.int64))
     np.save(out / "v1_ts.npy", np.asarray(v1, dtype=np.int64))
     np.save(out / "update_date_ts.npy", np.asarray(upd, dtype=np.int64))
-    (out / "arxiv_ids.txt").write_text("\n".join(ids) + "\n", encoding="utf-8")
+    (out / "arxiv_ids.txt").write_text("\n".join(ids) + "\n", encoding="utf-8", newline="\n")
     vocab = sorted(postings)
     indptr = np.zeros(len(vocab) + 1, dtype=np.int64)
     for i, lab in enumerate(vocab):

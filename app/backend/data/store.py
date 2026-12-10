@@ -4,7 +4,7 @@
   載入後分塊做 L2 normalize，結果是 float32 (N, 384)。
 - 時間與類別：`prepare_data.py` 產生的衍生資料（見 docs/contracts/part-d.md「衍生資料」）。
 - 論文內容：依 `line_offsets.npy` 用 `os.pread` 讀 `payloads.jsonl` 的單行；pread 不移動檔案位置，
-  多執行緒同時讀也安全（FastAPI 的同步端點跑在 threadpool）。
+  多執行緒同時讀也安全（FastAPI 的同步端點跑在 threadpool）。Windows 沒有 pread，改用鎖 + lseek + read。
 
 `get_store()` 是行程內單例，第一次呼叫才載入。
 """
@@ -55,6 +55,18 @@ def _importance(rows) -> dict[int, dict]:
         return {}
 
 
+_PREAD_LOCK = threading.Lock()
+
+
+def _pread(fd: int, size: int, offset: int) -> bytes:
+    """不移動共享檔案位置的讀取：有 os.pread 就用；Windows 沒有，改用鎖保護 lseek + read。"""
+    if hasattr(os, "pread"):
+        return os.pread(fd, size, offset)
+    with _PREAD_LOCK:
+        os.lseek(fd, offset, os.SEEK_SET)
+        return os.read(fd, size)
+
+
 NO_IMPORTANCE = {"cited_by_count": None, "percentile": None, "openalex_percentile": None, "source": "none"}
 
 
@@ -74,7 +86,7 @@ class DataStore:
         self.line_offsets = np.load(c / "line_offsets.npy")
         self.n = int(len(self.v1_ts))
 
-        ids = (c / "arxiv_ids.txt").read_bytes().split(b"\n")[: self.n]
+        ids = (c / "arxiv_ids.txt").read_bytes().splitlines()[: self.n]   # 容許 Windows 寫出的 CRLF
         self.arxiv_ids = np.array(ids, dtype="S")          # bytes 陣列比 list[str] 省記憶體
 
         self.labels_vocab: list[str] = json.loads((c / "labels_vocab.json").read_text(encoding="utf-8"))
@@ -83,7 +95,8 @@ class DataStore:
         self.label_index = {lab: i for i, lab in enumerate(self.labels_vocab)}
 
         self._payload_path = self.data_dir / "payloads.jsonl"
-        self._payload_fd = os.open(self._payload_path, os.O_RDONLY)
+        # O_BINARY：Windows 預設文字模式會轉換 \r\n、遇 0x1A 視為 EOF；其他平台為 0
+        self._payload_fd = os.open(self._payload_path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         self._payload_size = os.fstat(self._payload_fd).st_size
 
         self.X: np.ndarray | None = None
@@ -141,7 +154,7 @@ class DataStore:
             raise IndexError(f"row {row} out of range [0, {self.n})")
         start = int(self.line_offsets[row])
         end = int(self.line_offsets[row + 1]) if row + 1 < self.n else self._payload_size
-        return json.loads(os.pread(self._payload_fd, end - start, start))
+        return json.loads(_pread(self._payload_fd, end - start, start))
 
     def _paper(self, row: int, abstract: bool) -> dict:
         p = self.payload(row)

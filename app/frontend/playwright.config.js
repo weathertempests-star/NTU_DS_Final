@@ -4,7 +4,7 @@ export default defineConfig({
   timeout: 30000,
   use: { baseURL: 'http://localhost:5199', viewport: { width: 1280, height: 900 } },
   webServer: {
-    command: 'VITE_USE_MOCK=1 npx vite --port 5199 --strictPort',
+    command: 'npx vite --mode mock --port 5199 --strictPort',
     url: 'http://localhost:5199',
     reuseExistingServer: false,
   },
