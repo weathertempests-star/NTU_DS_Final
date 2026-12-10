@@ -18,7 +18,7 @@
 | 用途 | 欄位 | 說明 |
 |---|---|---|
 | benchmark filter | `labels` | 176 種 arXiv 類別；每篇 1–13 個，55% 只有 1 個 |
-| benchmark filter | `submitter` | 437,776 個不同值；中位數每人 1 篇；15,189 筆為 null |
+| benchmark filter | `submitter` | 437,776 個不同值；中位數每人 2 篇；15,189 筆為 null |
 | benchmark filter | `update_date_ts` | Unix timestamp，2007-05 到 2022-10 |
 | D 使用 | `versions[0].created` | v1 投稿時間，D 的時間軸用這個 |
 | D 使用 | `authors_parsed` | `[姓, 名, 後綴]` 的列表，作者索引用 |

@@ -41,10 +41,11 @@
 | 資料下載與分析 | ✅ 完成（`analysis/arxiv_stats.json`） |
 | 時間軸資料準備（v1 日期、類別／作者、代表作、轉向強度） | ✅ 完成（`analysis/timeline_cache/`） |
 | D 的介面設計稿 | ✅ 完成（設計畫布；C1 頁需改為縱向查詢，見 [04](04-application-d.md)） |
-| Part II A／B benchmark | ⬜ 未跑（需 RAM ≥ 16 GB 的電腦） |
-| Part II C 方法 | ⬜ 未實作 |
-| OpenAlex 整合 | ⬜ 未實作（需 API key） |
-| FastAPI + Vue 原型 | ⬜ 未實作 |
+| Part II A／B benchmark | ✅ 完成（1,000 題：A recall 1.0000／43.3 ms；B recall 0.3250／1.97 ms；見 [02](02-benchmark-a-b.md)） |
+| Part II C 方法 | ✅ 完成（`FilterRouter`：recall 1.0000／1.22 ms；見 [03](03-method-c.md)） |
+| OpenAlex 整合 | 🟡 `cs.CL` 38,147 篇已抓完（費用 0）；其餘類別未抓；見 [05](05-openalex.md) |
+| FastAPI + Vue 原型 | 🟡 類別時間軸 → 代表作 → 縱向查詢 → LLM 判讀已對真實資料跑通；作者時間軸未做 |
+| 簡報（12/15）、報告與影片（12/28） | ⬜ 未開始 |
 
 ## 快速開始
 

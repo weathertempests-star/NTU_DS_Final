@@ -73,3 +73,16 @@ B 只取 100 個 candidate 再過濾。若相似度與 filter 無關，100 個�
 - [ ] 依符合筆數分組的 recall 與時間表截圖
 - [ ] 硬體與參數：CPU、RAM、`--threads`、HNSW `M`／`efConstruction`、`efSearch`、candidates
 - [ ] HNSW build 時間（第一次建置後會 cache）
+
+## 實測結果（2026-12-10，NetDB-09，8 執行緒，1,000 題，k=10）
+
+A、B、C 在同一次執行中測得；逐題結果在 `partc/results/abc_full_q1000.csv`，依 filter 類型的彙總在 `partc/results/abc_full_q1000_summary.txt`。
+
+| 方法 | Recall@10 | 平均 ms | p95 ms | labels recall | submitter recall | 日期範圍 recall |
+|---|---|---|---|---|---|---|
+| A：Exact | 1.0000 | 43.3 | 181.7 | 1.0000 | 1.0000 | 1.0000 |
+| B：HNSW post-filter（候選 100） | 0.3250 | 1.97 | 3.75 | 0.0550 | 0.0003 | 0.9367 |
+| C：FilterRouter | 1.0000 | 1.22 | 4.24 | 1.0000 | 1.0000 | 1.0000 |
+
+- B 有 69.4% 的題目回傳不足 k 筆：先取 100 個候選再過濾，窄條件下幾乎全被濾掉。
+- 建置時間：payload index 39.1 秒、HNSW 196.5 秒（都有快取）。

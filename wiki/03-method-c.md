@@ -43,7 +43,7 @@ class SearchStrategy:
 | 類型 | filter 層 | search 層 | 理由 |
 |---|---|---|---|
 | submitter（約 35 筆） | `inverted["submitter"][v]` | 直接 `ctx.scores_rows(ids, q)` 後取 top-k | 幾十筆的 exact 幾乎不花時間，recall = 1 |
-| labels，符合筆數 ≤ T（例如 5–10 萬） | `inverted["labels"][v]` | 同上，exact | 1.1 萬 × 384 維的內積約 0.4 億次運算，遠小於 1 ms 等級 |
+| labels，符合筆數 ≤ T（例如 5–10 萬） | `inverted["labels"][v]` | 同上，exact | 1.1 萬 × 384 維的內積約 437 萬次乘加，遠小於 1 ms 等級 |
 | labels，符合筆數 > T | posting list → bitmap | HNSW + `IDSelectorBitmap`，`efSearch` 隨 selectivity 放大 | 大類別（最多 16.7 萬筆）用 exact 太慢 |
 | range，selectivity 高（例如 > 10%） | 不建 mask | **自適應 post-filter**：HNSW 取 k′ ≈ c·k / selectivity 個候選，用 `numeric` 欄直接檢查時間 | 只檢查 k′ 筆，不必建 2.1M 的 mask |
 | range，selectivity 低 | `searchsorted` 取出 row ids | 筆數少就 exact，否則 HNSW + selector | 窄範圍時 post-filter 會找不到 k 筆 |
@@ -82,3 +82,22 @@ class SearchStrategy:
 ## 與 D 共用
 
 D 的時間軸與縱向查詢也是「keyword + range」filter，只是欄位不同（類別、作者、v1 時間）。FastFilter 應設計成**通用的**：keyword 欄位用 posting list，數值欄位用排序陣列。這樣 D 的後端可以直接重用 C 的引擎（見 [06](06-system-architecture.md)）。
+
+## 實作結果（2026-12-10）
+
+交件檔 `Term_Project_Part_II_my_method.py`，`METHODS = [FilterRouter()]`。實作與上面的初步構想有兩點不同：
+
+- 寬條件不走 HNSW post-filter，改成對符合的資料列掃描 4-bit PQ 壓縮碼（`pq_m=128`），取前 512 名再用原始向量重排。
+- 日期範圍：`update_date_ts` 只有 4,628 個不同的值，排序後用 `searchsorted` 取連續區段。
+
+| filter 類型 | Recall@10 | 平均 ms | p95 ms |
+|---|---|---|---|
+| labels | 1.0000 | 0.387 | 0.890 |
+| submitter | 1.0000 | 0.046 | 0.063 |
+| update_date_ts 範圍 | 1.0000 | 3.287 | 5.696 |
+| 全部 | 1.0000 | 1.221 | 4.241 |
+
+- 符合筆數 ≤ 1,024 時直接 exact。
+- filter 結果與 harness 在 500 題真實測試與 804 個邊界案例上完全一致（`partc/check_filter.py`）。
+- 建置 7.3 秒，額外記憶體約 0.45 GB，搜尋單執行緒。
+- 開發紀錄與參數掃描指令：`partc/NOTES.md`、`docs/dispatch/batch1/WP-C.md`。

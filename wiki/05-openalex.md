@@ -2,6 +2,16 @@
 
 [← 回首頁](README.md)
 
+## 實作後更正（2026-12-10，以實際請求量測為準）
+
+下面各節若與本節衝突，以本節為準。
+
+- 查單篇用 `/works/doi:10.48550/arXiv.<id>`，費用 0；`/works/arxiv:<id>` 與列表請求每次 $0.0001，搜尋 $0.001。
+- 免費 key 每天 $1 額度、每秒 30 次；沒有 key 是每天 $0.10、每秒 10 次。
+- `citation_normalized_percentile` 常是 null（`cs.CL` 抽樣約 4 成，word2vec 也是）。重要程度改用自算百分位：同 v1 年份 × 第一個類別內 `cited_by_count` 的排名；群組少於 30 篇不算。
+- `cs.CL` 38,147 篇已全部抓到（費用 0），95% 有自算百分位。資料在 `app/data_cache/openalex.sqlite`（不進 git）。
+- 引用證據：用 `referenced_works` 判斷「引用了種子」「被種子引用」。
+
 ## 用途
 
 | 用途 | 使用的 OpenAlex 資料 |

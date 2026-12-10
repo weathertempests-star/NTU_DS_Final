@@ -19,6 +19,11 @@
 | 2026-12-10 | 原型技術：後端 FastAPI（Python）、前端 Vue | 團隊決定 |
 | 2026-12-10 | Wiki 範圍：Part II A–D，多頁 Markdown，不寫分工 | 團隊決定 |
 | 2026-12-10 | 設計畫布等 wiki 確認後再更新 | 先確認規格 |
+| 2026-12-10 | C 採 `FilterRouter`（posting list＋PQ 掃描＋重排），不用 HNSW post-filter | 全量 recall 1.0000、1.22 ms，快於 B |
+| 2026-12-10 | 重要程度用自算的被引百分位，不用 OpenAlex 的欄位 | OpenAlex 欄位約 4 成為 null |
+| 2026-12-10 | OpenAlex 以 DOI 形式逐篇查、離線存 SQLite | 該形式費用 0；snapshot 約 615 GB 不可行 |
+| 2026-12-10 | LLM 用 Claude（`claude-opus-5-5`），結果進 SQLite 快取，可離線重播 | Demo 現場不依賴網路 |
+| 2026-12-10 | Demo 路徑：`cs.CL` → 2013 → word2vec → 縱向查詢 | 已對真實資料跑通（`app/frontend/e2e-real/`） |
 
 ## 尚待決定
 
