@@ -119,7 +119,7 @@ onMounted(load)
       <div class="mute">{{ draftMsg }}</div>
       <div v-if="draft" data-testid="draft">
         <p>{{ draft.paragraph }}</p>
-        <ol><li v-for="r in draft.references" :key="r.n">[{{ r.n }}] {{ r.citation }}</li></ol>
+        <ol style="list-style:none;padding-left:0"><li v-for="r in draft.references" :key="r.n">[{{ r.n }}] {{ r.citation }}</li></ol>
       </div>
     </div>
   </template>

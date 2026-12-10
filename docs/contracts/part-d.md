@@ -131,3 +131,19 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
 ## 回報格式
 
 工作結束時把報告寫到 `docs/dispatch/batch1/<工作包>.md`（做了什麼、檔案清單、測試指令與結果、已知問題、需要主 agent 處理的事），最終回覆只要 200 字內的結論與路徑。不要 `git commit`、`git add`、`git stash`、切換分支。
+
+## 附錄：實作後補記的欄位（2026-12-10，以真實後端回應為準）
+
+以下欄位是實作時新增、已由前端對真實後端的端到端測試（`app/frontend/e2e-real/`）驗證不影響既有介面：
+
+- `POST /api/vertical`
+  - 請求可選 `engine`。
+  - 回應頂層多 `scope`（`{scope, category}`）、`total_ms`。
+  - `before`／`after` 各多 `dropped`（被去重排除的項目）、`exhausted`（候選是否已取盡）。
+  - `query` 多 `requested_k`（使用者要的 k）、`rounds`（補抓輪數）；`query.k` 是實際抓取的候選數。
+- `GET /api/timeline`：`shift` 多 `null_sd`、`prev_year`；`entity` 多 `count`、`dated`、`n_perm`、`min_papers`、`source`、`latency_ms`。
+- `GET /api/timeline/representatives`：多 `rank_by`、`year`、`year_count`；每筆結果多 `semantic_rank`（依相似度的原始名次）。
+- `importance`：`{cited_by_count, percentile, openalex_percentile, source}`。`percentile` 是自算值：同 v1 年份 × `first_label` 群組內 `cited_by_count` 的百分位（同分取中位名次），群組少於 30 篇時為 null。
+- LLM 端點：請求可選 `lang`；`/llm/shift` 可選 `prev_year`；所有回應帶 `model`、`source`（`live`／`cache`）。
+- LLM 錯誤碼：`503 llm_unavailable`（無 key、離線且快取未命中）、`502 llm_refused`、`502 llm_truncated`、`429 llm_rate_limited`。
+- 離線重播：快取鍵含完整請求內容。同一組 `rows` 才會命中；換子集視為新請求。

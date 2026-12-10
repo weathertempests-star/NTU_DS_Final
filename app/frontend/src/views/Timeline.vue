@@ -101,7 +101,7 @@ onMounted(async () => {
       <div v-if="aiState === 'unavailable'" class="mute">AI 服務目前不可用。</div>
       <div v-if="aiState === 'error'" class="mute">產生失敗。</div>
       <div v-if="ai" data-testid="ai-summary">{{ ai.summary }}
-        <div class="mute">引用：<span v-for="r in ai.cited_rows" :key="r">{{ reps.results.find((p) => p.row === r)?.title ?? r }}；</span></div>
+        <div class="mute">引用：<span v-for="r in ai.cited_rows" :key="r">{{ [...reps.results, ...(prevReps?.results ?? [])].find((p) => p.row === r)?.title ?? r }}；</span></div>
         <div class="mute">模型 {{ ai.model }} · {{ ai.source }}</div>
       </div>
     </div>

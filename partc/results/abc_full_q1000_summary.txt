@@ -1,0 +1,5 @@
+method                                                           ALL                            labels                         submitter                    update_date_ts
+                                         recall  vsExact  mean   p95       recall  vsExact  mean   p95       recall  vsExact  mean   p95       recall  vsExact  mean   p95
+Exact                                1.0000   1.0000  43.349 181.703   1.0000   1.0000  10.218  35.110   1.0000   1.0000   1.311   1.610   1.0000   1.0000 120.660 208.458
+HNSW post-filter (cand=100)          0.3250   0.3250   1.970   3.748   0.0550   0.0550   1.370   1.980   0.0003   0.0003   1.082   1.409   0.9367   0.9367   3.500   4.298
+FilterRouter(pq128,R=512,ex<=1024)   1.0000   1.0000   1.221   4.241   1.0000   1.0000   0.387   0.890   1.0000   1.0000   0.046   0.063   1.0000   1.0000   3.287   5.696
