@@ -1,0 +1,75 @@
+# 02 Part II A／B：Ground truth 與 Baseline
+
+[← 回首頁](README.md)
+
+## 要做甚麼
+
+| 項目 | 方法 | 用途 |
+|---|---|---|
+| A | Exact filtered top-k | Recall@k 的 ground truth |
+| B | FAISS HNSW + post-filtering | 和 C 比較的 baseline |
+
+兩者都已內建在 `Term_Project_Part_II_filtered_bench.py`（類別 `Exact`、`HNSWPostFilter`），**不要修改這個檔案**。
+
+## 步驟
+
+在 `Final/` 資料夾執行：
+
+| 步驟 | 指令 | 目的 |
+|---|---|---|
+| 1 | `python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --survey` | 列出 filter 形狀與 payload 欄位 |
+| 2 | `python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --check-filter 50` | 確認 fast filter 與 reference filter 一致 |
+| 3 | `python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --threads 4` | 產生 A 與 B 的結果 |
+| 4 | 另跑 `--offset 1000 --queries 1000` 等 | 檢查結果是否穩定（可選） |
+
+- 預設 `--k 10`、`--metric cosine`、`--candidates 100`（B 的 candidate 數）。
+- 每個 query 的結果寫到 `results_arxiv.csv`（檔名取資料夾名稱；可用 `--out` 指定）。
+- **固定 `--threads`**，並在同一台電腦跑所有方法，時間才能比較。
+- HNSW 第一次建置後 cache 成 `hnsw_cosine_M32_efc80_n2138591.faiss`，之後直接載入。
+
+## 輸出怎麼讀
+
+Summary 表每個方法一列：
+
+| 欄位 | 意義 | 期望 |
+|---|---|---|
+| `recall@k` | 對照 `closest_ids` 的召回率 | 越高越好 |
+| `vs exact` | 對照本機 exact 結果的召回率 | 越高越好 |
+| `mean ms`／`p50 ms`／`p95 ms`／`QPS` | 查詢時間 | 越低越好 |
+| `incompl` | 回傳不足 k 筆的比例 | 0 |
+| `viol` | 回傳了不符合 filter 的 id 的數量 | **必須是 0** |
+| `invalid`／`errors` | 無效 id、例外 | 0 |
+| `build s` | build 時間 | 分開報告 |
+
+第二張表依「符合條件的筆數」分組（0、1–1k、1k–10k、10k–100k、>100k），列出每組的 recall／mean ms。對應關係大致是：submitter 落在 1–1k、labels 多在 1k–100k、range 多在 >100k。
+
+最後會印出 `Exact vs closest_ids agreement`。低於 0.99 時，要檢查 `--metric` 或跑 `--check-filter`。
+
+## 計時規則
+
+| 項目 | 是否計時 |
+|---|---|
+| query 向量的 normalize | 不計時 |
+| `search()` 內的一切，**包含計算 filter** | 計時 |
+| `build()` | 只計一次，分開報告 |
+
+## B 的預期表現
+
+B 只取 100 個 candidate 再過濾。若相似度與 filter 無關，100 個中符合條件的數量約為 100 × selectivity（以下是估計，以實測為準）：
+
+| 類型 | 預期符合數 | B 的 Recall@10 |
+|---|---|---|
+| submitter | 約 0.002 | ❌ 接近 0 |
+| labels | 約 0.5（中位數） | ❌ 大多很低 |
+| range | 約 27（中位數） | ✅ 大多可以，窄範圍除外 |
+
+這正好說明 C 為甚麼要依 filter 類型走不同路線（見 [03](03-method-c.md)）。
+
+## 報告要放的證據
+
+- [ ] `--survey` 輸出截圖
+- [ ] `--check-filter` 通過的截圖
+- [ ] A、B、C 同一次執行的 Summary 表截圖（recall@k、mean／p50／p95 ms、viol）
+- [ ] 依符合筆數分組的 recall 與時間表截圖
+- [ ] 硬體與參數：CPU、RAM、`--threads`、HNSW `M`／`efConstruction`、`efSearch`、candidates
+- [ ] HNSW build 時間（第一次建置後會 cache）
