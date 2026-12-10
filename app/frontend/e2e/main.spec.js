@@ -1,0 +1,43 @@
+import { test, expect } from '@playwright/test'
+const shot = (page, n) => page.screenshot({ path: `e2e/screenshots/${n}.png`, fullPage: true })
+
+test('入口 → 時間軸 → 垂直檢索主流程', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('nl-box')).toBeVisible()
+  await page.getByTestId('cat-input').fill('cs.CL')
+  await expect(page.getByTestId('cat-list').locator('li')).toHaveCount(1)
+  await shot(page, '01-home')
+  await page.getByRole('link', { name: 'cs.CL' }).click()
+  await expect(page).toHaveURL(/timeline\/category\/cs\.CL/)
+  await expect(page.getByText('2022 年資料不完整')).toBeVisible()
+  await page.getByTestId('year-2021').click()
+  await expect(page.getByTestId('reps')).toBeVisible()
+  await expect(page.getByTestId('query-inspector').first()).toBeVisible()
+  await page.getByTestId('ai-go').click()
+  await expect(page.getByTestId('ai-summary')).toContainText('上下文')
+  await shot(page, '02-timeline')
+
+  await page.getByTestId('reps').getByRole('link').first().click()
+  await expect(page).toHaveURL(/vertical\//)
+  await expect(page.getByTestId('col-before')).toBeVisible()
+  await expect(page.getByText('被種子引用').first()).toBeVisible()
+  await expect(page.getByText('僅標題相似').first()).toBeVisible()
+  await page.getByTestId('order-llm').click()
+  await expect(page.getByText('方法前身').first()).toBeVisible()
+  await page.getByTestId('scope').selectOption('category')
+  await page.getByTestId('result').first().locator('input[type=checkbox]').check()
+  await page.getByTestId('draft-go').click()
+  await expect(page.getByTestId('draft')).toContainText('草稿')
+  await shot(page, '03-vertical')
+
+  await page.getByTestId('result').first().getByRole('link').click()
+  await expect(page.getByTestId('breadcrumb').getByRole('link')).toHaveCount(1)
+  await shot(page, '04-reseed')
+})
+
+test('LLM 503 時自然語言框優雅隱藏', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('nl-input').fill('故障測試')
+  await page.getByTestId('nl-go').click()
+  await expect(page.getByTestId('nl-box')).toBeHidden()
+})

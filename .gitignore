@@ -1,1 +1,10 @@
 Dataset/**
+.env
+.env.*
+!.env.example
+app/data_cache/
+.venv/
+node_modules/
+__pycache__/
+logs/
+app/data_cache_small/

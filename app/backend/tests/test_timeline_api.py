@@ -1,0 +1,93 @@
+"""時間軸端點（WP3）的 API 測試：只掛 timeline router，資料用小型 Dataset/arxiv_small。
+
+執行：.venv/bin/python -m pytest app/backend/tests/test_timeline_api.py -q
+"""
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.backend import config
+from app.backend.api import timeline as api_timeline
+from app.backend.data import store as store_mod
+from app.backend.data.store import DataStore
+from app.backend.engine import base as engine_base
+from app.backend.services import timeline as svc
+
+SMALL_DATA = config.REPO_ROOT / "Dataset/arxiv_small"
+SMALL_CACHE = config.REPO_ROOT / "app/data_cache_small"
+
+
+@pytest.fixture(scope="module")
+def small_store():
+    s = DataStore(data_dir=SMALL_DATA, cache_dir=SMALL_CACHE)
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def client(small_store, tmp_path, monkeypatch):
+    """單例換成小型資料；時間軸快取寫到 tmp_path；結束後還原單例與引擎實例。"""
+    store_mod.set_store(small_store)
+    engine_base._INSTANCES.pop("exact", None)
+    monkeypatch.setattr(svc, "_cache_dir", lambda store, cache_dir: tmp_path)
+    svc._mem_cache.clear()
+    app = FastAPI()
+    app.include_router(api_timeline.router, prefix="/api")
+    yield TestClient(app)
+    svc._mem_cache.clear()
+    engine_base._INSTANCES.pop("exact", None)
+    store_mod.set_store(None)
+
+
+def test_categories(client):
+    r = client.get("/api/categories", params={"q": "cs.", "limit": 5})
+    assert r.status_code == 200
+    data = r.json()
+    assert len(data) == 5 and all(set(d) == {"label", "count"} for d in data)
+    assert [d["count"] for d in data] == sorted((d["count"] for d in data), reverse=True)
+
+
+def test_timeline(client, tmp_path):
+    r = client.get("/api/timeline", params={"entity_type": "category", "entity_id": "cs.CL"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["entity"]["id"] == "cs.CL"
+    assert [y["year"] for y in body["years"]] == [2007, 2008, 2009, 2010]
+    for y in body["years"]:
+        assert set(y) == {"year", "count", "shift", "incomplete"}
+        if y["shift"] is not None:
+            assert {"obs", "null", "ratio", "p", "prev_year"} <= set(y["shift"])
+    assert list(tmp_path.glob("category_cs.CL_*.json"))
+    r2 = client.get("/api/timeline", params={"entity_id": "cs.CL"})
+    assert r2.json()["entity"]["source"] == "cache" and r2.json()["years"] == body["years"]
+
+
+def test_timeline_errors(client):
+    assert client.get("/api/timeline", params={"entity_id": "no.such"}).status_code == 404
+    assert client.get("/api/timeline", params={"entity_type": "x", "entity_id": "cs.CL"}).status_code == 400
+    assert client.get("/api/timeline").status_code == 422
+
+
+def test_representatives(client):
+    params = {"entity_type": "category", "entity_id": "cs.CL", "year": 2009, "k": 5, "n_candidates": 20}
+    r = client.get("/api/timeline/representatives", params=params)
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body["query"]) == {"vector", "filter", "eligible", "k", "engine", "latency_ms", "source"}
+    assert body["query"]["k"] == 20 and len(body["results"]) == 5
+    assert 0.0 <= body["importance_coverage"] <= 1.0
+    for p in body["results"]:
+        assert {"row", "arxiv_id", "title", "labels", "v1", "importance", "similarity", "semantic_rank"} <= set(p)
+    sims = [p["similarity"] for p in body["results"]]
+    assert sims == sorted(sims, reverse=True)                 # 沒有 OpenAlex 時就是語意排序
+
+
+def test_representatives_errors(client):
+    base = {"entity_type": "category", "entity_id": "cs.CL"}
+    assert client.get("/api/timeline/representatives", params={**base, "year": 1995}).status_code == 404
+    assert client.get("/api/timeline/representatives",
+                      params={**base, "year": 2009, "k": 0}).status_code == 422
+    assert client.get("/api/timeline/representatives",
+                      params={**base, "year": 2009, "rank_by": "bad"}).status_code == 422
+    assert client.get("/api/timeline/representatives",
+                      params={**base, "year": 2009, "engine": "nope"}).status_code == 400
