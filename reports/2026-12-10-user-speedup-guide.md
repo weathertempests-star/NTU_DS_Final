@@ -22,7 +22,7 @@
 1. 到 <https://platform.claude.com/settings/keys> 登入，按 **Create Key**，複製 `sk-ant-...`。
 2. 用編輯器打開 repo 根目錄的 `.env`：
    ```bash
-   nano /home/weita-chen/Desktop/NTU_DS_Final/.env
+   nano .env   # 在專案根目錄執行
    ```
 3. 把 key 貼在 `ANTHROPIC_API_KEY=` 後面（不要加引號、不要有空格），存檔。
 4. 回對話說「key 填好了」。我會用一次最小的請求確認可用，不會把 key 印出來。

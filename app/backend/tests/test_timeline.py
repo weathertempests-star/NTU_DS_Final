@@ -19,6 +19,16 @@ SMALL_CACHE = config.REPO_ROOT / "app/data_cache_small"
 LABEL = "cs.CL"
 
 
+@pytest.fixture(autouse=True)
+def _no_openalex_db(tmp_path_factory, monkeypatch):
+    """這些測試假設沒有 OpenAlex 資料；把快取目錄指到空目錄，不受本機已抓資料影響。"""
+    from app.backend.openalex import store as oa_store
+    monkeypatch.setattr(config, "DATA_CACHE_DIR", tmp_path_factory.mktemp("no_openalex"))
+    oa_store.reset_cache()
+    yield
+    oa_store.reset_cache()
+
+
 @pytest.fixture(scope="module")
 def store():
     s = DataStore(data_dir=SMALL_DATA, cache_dir=SMALL_CACHE)
