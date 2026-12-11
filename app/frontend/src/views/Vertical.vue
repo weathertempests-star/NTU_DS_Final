@@ -2,12 +2,13 @@
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
-import { num, authorsShort, detex, gap, arxivUrl } from '../lib/format.js'
+import { authorsShort, detex, gap, arxivUrl } from '../lib/format.js'
 import { journey, remember, titleOf } from '../lib/journey.js'
 import QueryInspector from '../components/QueryInspector.vue'
 import ImportanceBadge from '../components/ImportanceBadge.vue'
 import TimeAxis from '../components/TimeAxis.vue'
 import CiteText from '../components/CiteText.vue'
+import LineageMap from '../components/LineageMap.vue'
 
 const props = defineProps({ row: String })
 const route = useRoute()
@@ -30,6 +31,9 @@ const copied = ref(false)
 const hot = ref(null)
 const flash = ref(null)
 const absOpen = ref(false)
+const enrichState = ref('idle') // idle | loading | done
+const enrichFilled = ref(0)
+let enrichToken = 0
 
 const trail = computed(() => (route.query.trail ? String(route.query.trail).split(',').filter(Boolean) : []))
 const REL = {
@@ -70,8 +74,37 @@ async function load(keep = false) {
     if (!journey.category && d.seed.labels?.length) journey.category = d.seed.labels[0]
     rel.value = {}; relOn.value = false; relState.value = 'idle'; picked.value = picked.value.filter((r) => [...d.before.results, ...d.after.results].some((x) => x.row === r))
     state.value = 'ready'
+    enrich()
   } catch (e) { if (!keep) state.value = 'error' }
   refreshing.value = false
+}
+// 補抓引用資料（契約 C3）：沒有 OpenAlex 紀錄的列（種子沒有時全部重算證據）即時查，
+// 把重要程度標章與引用證據合併回畫面。失敗或離線時靜默，畫面維持原樣。
+const noData = (imp) => !imp || imp.source === 'none'
+async function enrich() {
+  const token = ++enrichToken
+  const d = data.value
+  const results = [...d.before.results, ...d.after.results]
+  const seedMissing = noData(d.seed.importance)
+  const rows = [...new Set([...(seedMissing ? [d.seed.row] : []), ...results.filter((r) => seedMissing || noData(r.importance)).map((r) => r.row)])].slice(0, 60)
+  enrichFilled.value = 0
+  if (!rows.length) { enrichState.value = 'idle'; return }
+  enrichState.value = 'loading'
+  try {
+    const e = await api.enrich(rows, d.seed.row)
+    if (token !== enrichToken) return // 已換範圍或重新載入
+    let filled = 0
+    const imp = e.importance || {}, ev = e.evidence || {}
+    if (imp[d.seed.row] && !noData(imp[d.seed.row])) d.seed.importance = imp[d.seed.row]
+    for (const r of results) {
+      const ni = imp[r.row]
+      if (ni && !noData(ni)) { if (noData(r.importance)) filled++; r.importance = ni }
+      const ne = ev[r.row]
+      if (ne) r.evidence = { cites_seed: ne.cites_seed ?? r.evidence?.cites_seed ?? null, cited_by_seed: ne.cited_by_seed ?? r.evidence?.cited_by_seed ?? null }
+    }
+    enrichFilled.value = filled
+    enrichState.value = 'done'
+  } catch (err) { if (token === enrichToken) enrichState.value = 'idle' }
 }
 async function toggleRel() {
   if (relOn.value) { relOn.value = false; return }
@@ -94,6 +127,12 @@ function jump(row) {
     flash.value = row; setTimeout(() => (flash.value = null), 1300)
   })
 }
+// 從脈絡圖點選：那篇被「只看有引用證據的」藏起來時先取消篩選，再捲過去
+function pickFromMap(row) {
+  const r = allResults.value.find((x) => x.row === row)
+  if (onlyEvidence.value && r && !hasEv(r)) onlyEvidence.value = false
+  jump(row)
+}
 async function makeDraft() {
   drawer.value = true; draftState.value = 'loading'; draft.value = null; copied.value = false
   try { draft.value = await api.relatedWork(data.value.seed.row, picked.value); draftState.value = 'done' }
@@ -104,6 +143,11 @@ async function copyDraft() {
   try { await navigator.clipboard.writeText(text); copied.value = true; setTimeout(() => (copied.value = false), 1800) } catch (e) {}
 }
 const draftRows = computed(() => (draft.value?.references ?? []).map((r) => r.row))
+// 分組大綱（契約 C2 groups）；cites 與 references[].n 同一套編號，對不上的編號略過
+const draftGroups = computed(() => (draft.value?.groups ?? [])
+  .map((g) => ({ name: g.name, cites: (g.cites ?? []).filter((n) => draft.value.references.some((r) => r.n === n)) }))
+  .filter((g) => g.name && g.cites.length))
+const rowOfRef = (n) => draft.value?.references.find((r) => r.n === n)?.row ?? null
 watch(scope, () => load(true))
 onMounted(() => load())
 </script>
@@ -150,6 +194,8 @@ onMounted(() => load())
           <button v-for="l in data.seed.labels.slice(0, 3)" :key="l" type="button" :aria-pressed="scope === l" @click="scope = l" :data-testid="`scope-${l}`">只看 {{ l }}</button>
         </div>
         <span v-if="refreshing" class="mute small">更新中<span class="dots"></span></span>
+        <span v-else-if="enrichState === 'loading'" class="mute small" data-testid="enrich-note">補抓引用資料中<span class="dots"></span></span>
+        <span v-else-if="enrichState === 'done' && enrichFilled" class="mute small" data-testid="enrich-note" title="這些論文原本沒有 OpenAlex 資料，剛剛即時查詢補上">已即時補上 {{ enrichFilled }} 篇的引用資料</span>
       </div>
       <div class="row">
         <label class="check"><input type="checkbox" v-model="onlyEvidence" data-testid="only-evidence" /> 只看有引用證據的</label>
@@ -167,6 +213,7 @@ onMounted(() => load())
       <span v-for="(v, k) in REL" :key="k" class="row" style="gap:6px" :title="v.hint"><span class="reltag" :style="{ background: v.color }">{{ v.label }}</span><span class="mute small num">{{ relCounts[k] ?? 0 }}</span></span>
       <span class="mute small">・AI 生成，請核對原文・{{ relMeta?.model }}</span>
     </div>
+    <LineageMap v-if="relOn && relState === 'done'" :seed="data.seed" :papers="allResults" :rel="rel" :hot="hot" @hover="hot = $event" @pick="pickFromMap" />
 
     <div class="cols" :style="{ opacity: refreshing ? 0.5 : 1 }">
       <section v-for="col in COLS" :key="col.key" :data-testid="`col-${col.key}`" class="stack" style="--g:10px">
@@ -175,8 +222,9 @@ onMounted(() => load())
             <h2>{{ col.key === 'before' ? '←' : '' }} {{ col.title }} {{ col.key === 'after' ? '→' : '' }}</h2>
             <div class="mute small">{{ col.sub }}</div>
           </div>
-          <div class="mute small num" style="text-align:right">從 {{ num(data[col.key].query.eligible) }} 篇中找出<br />{{ evCount(col.key) }} 篇有引用證據</div>
+          <div class="mute small num" style="text-align:right">{{ evCount(col.key) }} 篇有引用證據</div>
         </header>
+        <QueryInspector :query="data[col.key].query" :purpose="col.key" :context="{ shown: data[col.key].results.length }" />
         <article v-for="(r, i) in view(col.key)" :key="r.row" class="paper" data-testid="result" :data-row="r.row"
                  :class="{ hot: hot === r.row, flash: flash === r.row, dim: relOn && rel[r.row]?.relation === 'lexical_only', sel: picked.includes(r.row) }"
                  @mouseenter="hot = r.row" @mouseleave="hot = null">
@@ -209,7 +257,6 @@ onMounted(() => load())
           <span v-if="onlyEvidence && data[col.key].results.length">取消「只看有引用證據的」可以看到 {{ data[col.key].results.length }} 篇標題相似的論文。</span>
           <span v-else-if="scope !== 'all'">試試把搜尋範圍改成「全 arXiv」。</span>
         </div>
-        <QueryInspector :query="data[col.key].query" />
       </section>
     </div>
   </div>
@@ -236,6 +283,16 @@ onMounted(() => load())
         <div v-else-if="draftState === 'unavailable'" class="state"><b>AI 服務目前無法使用</b>離線模式下只能重播已經產生過的草稿。</div>
         <div v-else-if="draftState === 'error'" class="state"><b>產生失敗</b><button class="btn" style="margin-top:8px" @click="makeDraft">再試一次</button></div>
         <div v-else-if="draft" data-testid="draft" class="stack">
+          <div v-if="draftGroups.length" class="groups" data-testid="draft-groups">
+            <div class="eyebrow" style="margin-bottom:6px">分組大綱</div>
+            <ol>
+              <li v-for="(g, i) in draftGroups" :key="i">
+                <span class="gname">{{ g.name }}</span>
+                <span class="gcites"><button v-for="n in g.cites" :key="n" class="cite" :class="{ on: rowOfRef(n) != null && rowOfRef(n) === hot }" type="button" :aria-label="`引用 ${n}`"
+                  @mouseenter="hot = rowOfRef(n)" @mouseleave="hot = null" @focus="hot = rowOfRef(n)" @blur="hot = null">{{ n }}</button></span>
+              </li>
+            </ol>
+          </div>
           <p class="ai-text" style="margin:0"><CiteText :text="draft.paragraph" :rows="draftRows" :active="hot" @hover="hot = $event" /></p>
           <div>
             <div class="eyebrow" style="margin-bottom:6px">參考文獻</div>
@@ -273,5 +330,11 @@ onMounted(() => load())
 .refs li { display:flex; gap:8px; padding:6px 8px; border-radius:8px; font-size:13.5px }
 .refs li.on { background:var(--accent-soft) }
 .refs .cite { flex:none; margin-top:3px; cursor:default }
+.groups ol { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; counter-reset:g }
+.groups li { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 10px; border-radius:8px; background:var(--ai-soft); border:1px solid var(--ai-line); font-size:13.5px; counter-increment:g }
+.groups .gname { font-weight:600; color:var(--ink) }
+.groups .gname::before { content:counter(g) '. '; color:var(--ai); font-weight:700 }
+.groups .gcites { flex:none; white-space:nowrap }
+.groups .cite { cursor:default }
 @media (max-width:900px) { .toolbar { position:static } }
 </style>

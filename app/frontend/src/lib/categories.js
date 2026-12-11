@@ -31,10 +31,20 @@ export function groupOf(label) {
   const g = GROUPS.find(([p]) => label === p || label.startsWith(p + '.') || label.startsWith(p + '-'))
   return g ? g[1] : '其他'
 }
-// 首頁的建議起點：資料已備妥引用證據的放前面
+// 首頁的建議起點。「含引用證據」標籤由 /openalex/coverage 依實際抓取覆蓋率決定（見 coverageChip）
 export const FEATURED = [
-  { label: 'cs.CL', hint: '從 word2vec 到 Transformer 的轉向', ready: true },
+  { label: 'cs.CL', hint: '從 word2vec 到 Transformer 的轉向' },
   { label: 'cs.CV', hint: '深度學習進入電腦視覺' },
   { label: 'cs.LG', hint: '機器學習方法的演進' },
   { label: 'stat.ML', hint: '生成模型與 GAN 的出現' },
 ]
+// OpenAlex 覆蓋率 → 首頁標籤：≥ 90% 視為「含引用證據」，不足時顯示目前抓到的比例；沒有資料回 null
+export const COVERAGE_READY = 0.9
+export function coverageChip(c) {
+  if (!c || c.total == null || c.coverage == null) return null
+  const of = `OpenAlex 引用資料：${Number(c.fetched).toLocaleString('en-US')}／${Number(c.total).toLocaleString('en-US')} 篇`
+  if (c.coverage >= COVERAGE_READY) return { cls: 'good', text: '含引用證據', title: of }
+  if (c.coverage <= 0) return { cls: 'plain', text: '尚無引用資料', title: of }
+  const pct = Math.floor(c.coverage * 100)
+  return { cls: '', text: `引用資料 ${pct < 1 ? '<1' : pct}%`, title: of + '；其餘仍在抓取，缺資料的論文顯示「尚無引用資料」' }
+}

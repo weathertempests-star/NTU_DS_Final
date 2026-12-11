@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
-import { nameOf, groupOf, FEATURED } from '../lib/categories.js'
+import { nameOf, groupOf, FEATURED, coverageChip } from '../lib/categories.js'
 import { num } from '../lib/format.js'
 
 const router = useRouter()
@@ -14,11 +14,17 @@ const nlState = ref('idle') // idle | loading | error | unsupported
 const active = ref(0)
 const showAll = ref(false)
 
+const cov = ref({}) // label -> { total, fetched, ok, coverage }（/openalex/coverage）
+
 async function load() {
   loadError.value = false
   try { all.value = await api.categories('') } catch (e) { loadError.value = true }
 }
-onMounted(load)
+// 引用資料覆蓋率：失敗時不顯示標籤，不影響其他內容
+async function loadCoverage() {
+  try { cov.value = (await api.coverage(FEATURED.map((f) => f.label))).labels || {} } catch (e) { cov.value = {} }
+}
+onMounted(() => { load(); loadCoverage() })
 
 const countOf = computed(() => Object.fromEntries((all.value ?? []).map((c) => [c.label, c.count])))
 const term = computed(() => q.value.trim().toLowerCase())
@@ -28,7 +34,7 @@ const matches = computed(() => {
 })
 // 輸入的內容不像類別代碼時（有空白或中文句子），主動提供 AI 解讀
 const looksLikeSentence = computed(() => term.value.length >= 4 && (/\s/.test(q.value.trim()) || /[一-鿿]{3,}/.test(q.value)))
-const featured = computed(() => FEATURED.filter((f) => !all.value || countOf.value[f.label]))
+const featured = computed(() => FEATURED.filter((f) => !all.value || countOf.value[f.label]).map((f) => ({ ...f, chip: coverageChip(cov.value[f.label]) })))
 const popular = computed(() => (all.value ?? []).slice(0, 12))
 const grouped = computed(() => {
   const g = {}
@@ -111,7 +117,7 @@ async function parse() {
     <div class="spread"><h2>建議的起點</h2></div>
     <div class="grid4">
       <router-link v-for="f in featured" :key="f.label" :to="`/timeline/category/${f.label}`" class="card start" :data-testid="`start-${f.label}`">
-        <div class="spread"><b class="start-code">{{ f.label }}</b><span v-if="f.ready" class="chip good">含引用證據</span></div>
+        <div class="spread"><b class="start-code">{{ f.label }}</b><span v-if="f.chip" class="chip" :class="f.chip.cls" :title="f.chip.title" data-testid="coverage-chip">{{ f.chip.text }}</span></div>
         <div class="start-name">{{ nameOf(f.label) }}</div>
         <div class="mute">{{ f.hint }}</div>
         <div class="mute num small" style="margin-top:8px">{{ countOf[f.label] ? num(countOf[f.label]) + ' 篇' : '' }}</div>

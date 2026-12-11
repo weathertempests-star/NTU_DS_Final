@@ -30,7 +30,8 @@ export default defineConfig(({ mode }) => {
     plugins: [vue(), ...(useMock ? [mockPlugin()] : [])],
     server: {
       port: 5173,
-      proxy: useMock ? undefined : { '/api': 'http://localhost:8000' },
+      // API_TARGET 可改代理目標（例如 8000 已被別的後端佔用時），預設 localhost:8000
+      proxy: useMock ? undefined : { '/api': process.env.API_TARGET || 'http://localhost:8000' },
     },
   }
 })

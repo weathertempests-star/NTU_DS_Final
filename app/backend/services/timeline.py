@@ -17,6 +17,10 @@ prev 是「實際比較的前一年」：篇數少於 MIN_PER_YEAR 的年份不�
 
 結果快取在磁碟 `<DATA_CACHE_DIR>/timeline/`（JSON，鍵包含資料簽章與參數，資料或參數變了會自動重算），
 行程內也有一層記憶體快取。
+
+batch2（契約 C1）在排列檢定結果之上合併三樣東西（不改排列檢定與 CACHE_VERSION）：
+  shift.level：major = ratio ≥ 3 且 p ≤ 0.01；moderate = ratio ≥ 1.5 且 p ≤ 0.05；其他 stable
+  shift.terms：與 prev_year 比較的轉變詞；eras：依明顯轉向切出的時期（都在 services/terms.py，另有快取）
 """
 from __future__ import annotations
 
@@ -33,13 +37,17 @@ from pathlib import Path
 
 import numpy as np
 
-MIN_PER_YEAR = 20                   # 少於這個篇數的年份不算重心、不參與 shift
+from app.backend.services import terms as terms_svc
+
+MIN_PER_YEAR = 20                  # 少於這個篇數的年份不算重心、不參與 shift
 N_PERM = 1000                       # 排列檢定次數
 PERM_SEED = 20261210                # 排列檢定的亂數種子（再與實體、年份混合）
 PERM_BATCH = 250                    # 每批排列數（指示矩陣大小 = PERM_BATCH × 兩年篇數）
 INCOMPLETE_YEARS = frozenset({2022})  # 資料快照只到 2022 年中，該年篇數不完整
-CACHE_VERSION = 1                   # 計算方式改變時加一，舊快取自動失效
+CACHE_VERSION = 1                   # 計算方式改變時加一，舊快取自動失效（只管排列檢定；詞另有 TERMS_VERSION）
 ENTITY_TYPES = ("category",)
+MAJOR_RATIO, MAJOR_P = 3.0, 0.01        # 轉向程度「明顯轉向」
+MODERATE_RATIO, MODERATE_P = 1.5, 0.05  # 轉向程度「有變化」
 
 _mem_cache: dict[tuple, dict] = {}
 _key_locks: dict[tuple, threading.Lock] = {}
@@ -238,13 +246,29 @@ def _compute_timeline(store, entity_type: str, entity_id: str, by_year: dict[int
              "incomplete": y in INCOMPLETE_YEARS} for y in years]
 
 
+def shift_level(shift: dict | None) -> str | None:
+    """轉向程度三級：major／moderate／stable；shift 為 None 時回 None。"""
+    if not shift:
+        return None
+    ratio, p = shift.get("ratio"), shift.get("p")
+    if ratio is None or p is None:
+        return "stable"
+    if ratio >= MAJOR_RATIO and p <= MAJOR_P:
+        return "major"
+    if ratio >= MODERATE_RATIO and p <= MODERATE_P:
+        return "moderate"
+    return "stable"
+
+
 def timeline(entity_type: str, entity_id: str, store=None, n_perm: int = N_PERM,
              min_n: int = MIN_PER_YEAR, seed: int = PERM_SEED, cache_dir=None,
              use_cache: bool = True) -> dict:
-    """{"entity":{...},"years":[{"year","count","shift"|None,"incomplete"}]}。
+    """{"entity":{...},"years":[{"year","count","shift"|None,"incomplete"}],"eras":[...]}。
 
-    shift = {"obs","null","ratio","p","prev_year","null_sd"}；篇數 < min_n 的年份與第一個合格年份為 None。
-    entity.source = "cache"（磁碟或記憶體快取）或 "live"（本次計算）。
+    shift = {"obs","null","ratio","p","prev_year","null_sd","level","terms"}；
+    篇數 < min_n 的年份與第一個合格年份為 None。terms = {"down","up"}（各 0–3 個詞），
+    eras = [{"from","to","count","label","vs_prev"}]（規則見 services/terms.py）。
+    entity.source = "cache"（排列檢定來自磁碟或記憶體快取）或 "live"（本次計算）。
     """
     store = _get_store(store)
     rows, _ = entity_rows(store, entity_type, entity_id)
@@ -276,12 +300,36 @@ def timeline(entity_type: str, entity_id: str, store=None, n_perm: int = N_PERM,
         if use_cache:
             _mem_cache[key] = years
 
+    # 深拷貝：years 與記憶體快取共用，巢狀的 shift dict 被呼叫端改到會污染之後的回應
+    years = copy.deepcopy(years)
+    for y in years:
+        if y["shift"] is not None:
+            y["shift"]["level"] = shift_level(y["shift"])
+    extra = terms_svc.timeline_terms(store, entity_type, entity_id, by_year, years, cdir, use_cache=use_cache)
+    for y in years:
+        if y["shift"] is not None:
+            y["shift"]["terms"] = extra["years"].get(str(y["year"])) or {"down": [], "up": []}
+
     entity = {"type": entity_type, "id": entity_id, "label": entity_id, "count": int(len(rows)),
               "dated": int(sum(len(r) for r in by_year.values())),
               "n_perm": n_perm, "min_papers": min_n, "source": source,
               "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
-    # 深拷貝：years 與記憶體快取共用，巢狀的 shift dict 被呼叫端改到會污染之後的回應
-    return {"entity": entity, "years": copy.deepcopy(years)}
+    return {"entity": entity, "years": years, "eras": extra["eras"]}
+
+
+def compare(entity_type: str, entity_id: str, a_from: int, a_to: int, b_from: int, b_to: int,
+            store=None) -> dict:
+    """兩段時間的轉變詞（/timeline/compare）：{"a":{from,to,count},"b":{...},"terms":{"down","up"}}。
+
+    a_to 必須早於 b_from、每段至少 terms.COMPARE_MIN_PAPERS 篇，否則 ValueError（400）；未知類別 EntityNotFound（404）。
+    """
+    a_from, a_to, b_from, b_to = int(a_from), int(a_to), int(b_from), int(b_to)
+    if a_from > a_to or b_from > b_to or a_to >= b_from:
+        raise ValueError("ranges must satisfy a_from <= a_to < b_from <= b_to")
+    store = _get_store(store)
+    rows, _ = entity_rows(store, entity_type, entity_id)
+    by_year = _rows_by_year(store, rows)
+    return terms_svc.compare(store, entity_type, entity_id, by_year, a_from, a_to, b_from, b_to)
 
 
 def _write_cache(path: Path, obj: dict) -> None:

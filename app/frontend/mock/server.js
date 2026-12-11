@@ -31,30 +31,51 @@ export function handle(method, url, body) {
   if (p.startsWith('/papers/')) return PAPERS[p.slice(8)] ? ok(PAPERS[p.slice(8)]) : { status: 404, json: { detail: 'not_found' } }
   if (p === '/timeline') {
     const id = q.get('entity_id')
+    // 契約 C1：shift 多 level 與 terms；另有 eras（分界 = 非 incomplete 的 major 年份，這裡是 2020）
+    const LV = (r, pv) => (r >= 3 && pv <= 0.01 ? 'major' : r >= 1.5 && pv <= 0.05 ? 'moderate' : 'stable')
+    const TERMS = [null, { down: ['recurrent'], up: ['transformer', 'attention'] }, { down: ['recurrent neural', 'lstm'], up: ['pre-trained', 'language models', 'bert'] },
+      { down: ['bert'], up: ['prompt'] }, { down: [], up: ['large language'] }]
     return ok({
-      entity: { entity_type: 'category', entity_id: id },
-      years: YEARS.map((y, i) => ({
-        year: y, count: 3000 + i * 900, incomplete: y === 2022,
-        shift: i === 0 ? null : { obs: 0.2 + i * 0.05, null: 0.1, ratio: [0, 1.4, 2.3, 0.8, 3.1][i], p: [1, 0.04, 0.001, 0.3, 0.0004][i], prev_year: y - 1 },
-      })),
+      entity: { entity_type: 'category', entity_id: id, n_perm: 1000 },
+      years: YEARS.map((y, i) => {
+        const ratio = [0, 1.6, 3.4, 0.8, 3.1][i], pv = [1, 0.04, 0.001, 0.3, 0.0004][i]
+        return { year: y, count: 3000 + i * 900, incomplete: y === 2022,
+          shift: i === 0 ? null : { obs: 0.2 + i * 0.05, null: 0.1, ratio, p: pv, prev_year: y - 1, null_sd: 0.01, level: LV(ratio, pv), terms: TERMS[i] } }
+      }),
+      eras: [{ from: 2018, to: 2019, label: ['recurrent', 'attention'], vs_prev: null },
+        { from: 2020, to: 2022, label: ['transformer', 'language models'], vs_prev: { down: ['recurrent', 'lstm'], up: ['transformer', 'language models'] } }],
     })
+  }
+  if (p === '/timeline/compare') {
+    // 契約 C1：a_to < b_from、每段 ≥ 20 篇，否則 400；未知類別 404
+    if (!['cs.CL', 'cs.CV', 'cs.LG'].includes(q.get('entity_id'))) return { status: 404, json: { detail: 'not_found' } }
+    const [a0, a1, b0, b1] = ['a_from', 'a_to', 'b_from', 'b_to'].map((k) => Number(q.get(k)))
+    const cnt = (f, t) => YEARS.reduce((s, y, i) => s + (y >= f && y <= t ? 3000 + i * 900 : 0), 0)
+    if (!(a0 <= a1 && a1 < b0 && b0 <= b1) || cnt(a0, a1) < 20 || cnt(b0, b1) < 20) return { status: 400, json: { detail: 'invalid_periods' } }
+    return ok({ a: { from: a0, to: a1, count: cnt(a0, a1) }, b: { from: b0, to: b1, count: cnt(b0, b1) },
+      terms: { down: ['recurrent', 'lstm', 'attention'], up: ['transformer', 'language models', 'pre-trained', 'prompt'] } })
   }
   if (p === '/timeline/representatives') {
     const y = q.get('year')
-    const res = [400500, 400501, 400502, 400371].map((r, i) => ({ ...PAPERS[r], similarity: 0.82 - i * 0.05, semantic_rank: i + 1 }))
-    return ok({ query: qi(`centroid ${q.get('entity_id')} ${y}`, { and: [{ labels: { match: { value: q.get('entity_id') } } }] }, 3100), results: res, importance_coverage: 0.75 })
+    // cs.LG：同年同類別的引用資料還不到 9 成（契約 C3 百分位保護）→ 候選都只有被引次數、沒有百分位，後端退回相似度順序
+    const noPct = q.get('entity_id') === 'cs.LG'
+    const res = [400500, 400501, 400502, 400371].map((r, i) => ({ ...PAPERS[r], similarity: 0.82 - i * 0.05, semantic_rank: i + 1,
+      ...(noPct ? { importance: { ...PAPERS[r].importance, percentile: null, group_coverage: 0.3 } } : {}) }))
+    return ok({ query: qi(`centroid ${q.get('entity_id')} ${y}`, { and: [{ labels: { match: { value: q.get('entity_id') } } }] }, 3100), results: res, importance_coverage: noPct ? 0 : 0.75 })
   }
   if (p === '/vertical' && method === 'POST') {
     const seed = PAPERS[body.seed_row] || PAPERS[400371]
     const vr = (r, i, e) => ({ ...PAPERS[r], similarity: 0.78 - i * 0.06, evidence: e })
-    const flt = { and: [{ v1_ts: { range: { lt: seed.v1_ts } } }] }
+    // 與後端 build_filter 相同：時間條件在前；範圍為類別時再加 labels 條件
+    const cat = body.scope === 'category' ? [{ labels: { match: { value: body.scope_value || seed.labels[0] } } }] : []
+    const flt = { and: [{ v1_ts: { range: { lt: seed.v1_ts } } }, ...cat] }
     return ok({
       seed,
       before: { query: qi(`seed row ${seed.row}`, flt, 1800), results: [
         vr(400100, 0, { cites_seed: false, cited_by_seed: true }),
         vr(400101, 1, { cites_seed: false, cited_by_seed: null }),
         vr(400102, 2, { cites_seed: false, cited_by_seed: false })] },
-      after: { query: { ...qi(`seed row ${seed.row}`, { and: [{ v1_ts: { range: { gt: seed.v1_ts } } }] }, 2400), source: 'cache' }, results: [
+      after: { query: { ...qi(`seed row ${seed.row}`, { and: [{ v1_ts: { range: { gt: seed.v1_ts } } }, ...cat] }, 2400), source: 'cache' }, results: [
         vr(400500, 0, { cites_seed: true, cited_by_seed: false }),
         vr(400501, 1, { cites_seed: null, cited_by_seed: null }),
         vr(400502, 2, { cites_seed: false, cited_by_seed: false })] },
@@ -64,12 +85,48 @@ export function handle(method, url, body) {
     const R = ['method_precursor', 'same_problem', 'extension', 'lexical_only']
     return ok({ results: body.rows.map((row, i) => ({ row, relation: R[i % 4], reason: `mock 理由 ${i + 1}` })), model: 'mock', source: 'live' })
   }
-  if (p === '/llm/shift') return ok({ summary: '此年度研究重心由靜態詞向量轉向上下文表示 [1][2]。', cited_rows: [400500, 400501], model: 'mock', source: 'live' })
+  if (p === '/llm/shift') {
+    // 契約 C2：before 只引前一年、after 只引當年；cites 依 before → after → continuing 首次出現的順序編號
+    const prev = (body.prev_rows || []).slice(0, 2), cur = (body.rows || []).filter((r) => !prev.includes(r)).slice(0, 2)
+    const cited_rows = [...prev, ...cur]
+    const year = body.year, prev_year = body.prev_year ?? body.year - 1
+    const before = [{ point: '靜態詞向量（word2vec、GloVe）', cites: [1] }, { point: '以詞向量做下游任務', cites: [2] }]
+    const after = [{ point: '上下文相關的語言模型表示', cites: [3] }, { point: '預訓練後再微調', cites: [4] }]
+    const continuing = [{ point: '詞嵌入的應用仍持續', cites: [2] }]
+    const headline = '從靜態詞向量轉向上下文表示'
+    const line = (pts) => pts.map((x) => x.point + x.cites.map((n) => `[${n}]`).join('')).join('；')
+    const summary = `${headline}\n${prev_year}：${line(before)}\n${year}：${line(after)}\n延續：${line(continuing)}`
+    return ok({ headline, before, after, continuing, cited_rows, summary, prev_year, year, model: 'mock', source: 'live' })
+  }
   if (p === '/llm/parse-query') {
     if (body.text.includes('故障')) return { status: 503, json: { detail: 'llm_unavailable' } }
     return ok({ entity_type: 'category', entity_id: 'cs.CL', year_from: 2018, year_to: 2022, query_text: body.text })
   }
-  if (p === '/llm/related-work') return ok({ paragraph: '詞向量方法 [1] 被後續研究延伸 [2]。（mock 草稿）', references: body.rows.map((row, i) => ({ n: i + 1, row, citation: `${PAPERS[row]?.authors}. ${PAPERS[row]?.title}. arXiv:${PAPERS[row]?.arxiv_id}` })) })
+  if (p === '/llm/related-work') {
+    // 契約 C2：groups 與 references[].n 同一套編號；mock 把選取的論文前後對半分成兩組（只選 1 篇時只有一組）
+    const n = body.rows.length, half = Math.ceil(n / 2)
+    const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i + 1)
+    const groups = [{ name: '詞向量方法', cites: range(0, half) }, { name: '後續延伸與應用', cites: range(half, n) }].filter((g) => g.cites.length)
+    return ok({ paragraph: '詞向量方法 [1] 被後續研究延伸 [2]。（mock 草稿）', groups, references: body.rows.map((row, i) => ({ n: i + 1, row, citation: `${PAPERS[row]?.authors}. ${PAPERS[row]?.title}. arXiv:${PAPERS[row]?.arxiv_id}` })), model: 'mock', source: 'live' })
+  }
+  // 契約 C3：OpenAlex 覆蓋率（未知類別略過）與即時補抓
+  if (p === '/openalex/coverage') {
+    const COV = { 'cs.CL': [52000, 52000, 51800], 'cs.CV': [90000, 56700, 56100], 'cs.LG': [120000, 0, 0] }
+    const labels = (q.get('labels') || '').split(',').filter((l) => COV[l])
+    return ok({ labels: Object.fromEntries(labels.map((l) => { const [total, fetched, okN] = COV[l]; return [l, { total, fetched, ok: okN, coverage: fetched / total }] })) })
+  }
+  if (p === '/openalex/enrich' && method === 'POST') {
+    const rows = body?.rows || []
+    if (!rows.length || rows.length > 60) return { status: 422, json: { detail: 'rows must contain 1-60 items' } }
+    if (rows.some((r) => !PAPERS[r]) || (body.seed_row != null && !PAPERS[body.seed_row])) return { status: 404, json: { detail: 'not_found' } }
+    // 400102 原本沒有資料：補抓後有被引次數，但所在群組覆蓋率不足，所以沒有百分位
+    const FILLED = { 400102: { ...imp(12, null), group_coverage: 0.42 } }
+    return ok({
+      importance: Object.fromEntries(rows.map((r) => [r, FILLED[r] ?? PAPERS[r].importance])),
+      evidence: body.seed_row == null ? null : Object.fromEntries(rows.map((r) => [r, FILLED[r] ? { cites_seed: false, cited_by_seed: false } : { cites_seed: null, cited_by_seed: null }])),
+      fetched: rows.filter((r) => FILLED[r]).length, offline: false,
+    })
+  }
   return { status: 404, json: { detail: 'not_found' } }
 }
 const ok = (json) => ({ status: 200, json })

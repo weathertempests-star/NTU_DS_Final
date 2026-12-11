@@ -4,6 +4,9 @@ const shot = (page, n) => page.screenshot({ path: `e2e/screenshots/${n}.png`, fu
 test('入口 → 時間軸 → 垂直檢索主流程', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('start-cs.CL')).toBeVisible()
+  // 建議起點的標籤依 OpenAlex 覆蓋率顯示（mock：cs.CL 100%、cs.CV 63%）
+  await expect(page.getByTestId('start-cs.CL').getByTestId('coverage-chip')).toHaveText('含引用證據')
+  await expect(page.getByTestId('start-cs.CV').getByTestId('coverage-chip')).toHaveText('引用資料 63%')
   await page.getByTestId('cat-input').fill('cs.CL')
   await expect(page.getByTestId('cat-list').locator('li')).toHaveCount(1)
   await shot(page, '01-home')
@@ -12,13 +15,33 @@ test('入口 → 時間軸 → 垂直檢索主流程', async ({ page }) => {
   // 預設選到轉向最強的完整年份
   await expect(page).toHaveURL(/year=2020/)
   await expect(page.getByText('2022 年資料不完整')).toBeVisible()
+  // 篇數標示為「新發表」；轉向只寫三級用詞與轉變詞，倍數只在 tooltip／表格
+  await expect(page.getByTestId('year-count')).toContainText('2020 年新發表')
+  await expect(page.getByTestId('shift-line')).toContainText('2020 明顯轉向')
+  await expect(page.getByTestId('shift-line')).toContainText('↑ pre-trained')
+  await expect(page.getByTestId('shift-line')).not.toContainText('×')
+  await expect(page.getByTestId('era-strip')).toContainText('transformer')
+  await page.getByTestId('shift-explain').click()
+  await expect(page.getByTestId('shift-explainer')).toContainText('論文越多的年份')
   await page.getByTestId('year-2021').click()
   await expect(page).toHaveURL(/year=2021/)
   await expect(page.getByTestId('reps')).toBeVisible()
-  await expect(page.getByTestId('query-inspector').first()).toBeVisible()
+  // 搜尋條件在清單上方
+  await expect(page.getByTestId('reps').locator(':scope > *').first()).toHaveAttribute('data-testid', 'query-inspector')
+  await expect(page.getByTestId('reps').getByTestId('query-line')).toContainText('再依被引排名排序')
+  await expect(page.getByTestId('rank-coverage')).toContainText('被引排名涵蓋 75%')
   await page.getByTestId('ai-go').click()
-  await expect(page.getByTestId('ai-summary')).toContainText('上下文')
-  await expect(page.getByTestId('ai-summary').locator('.cite')).toHaveCount(2)
+  await expect(page.getByTestId('ai-headline')).toBeVisible()
+  await expect(page.getByTestId('ai-before')).toContainText('2020')
+  await expect(page.getByTestId('ai-after')).toContainText('上下文')
+  await expect.poll(() => page.getByTestId('ai-summary').locator('.cite').count()).toBeGreaterThanOrEqual(2)
+  // 點引用會捲到對應論文並閃一下
+  await page.getByTestId('ai-after').locator('.cite').first().click()
+  await expect(page.locator('.paper.flash')).toHaveCount(1)
+  // 兩段時間比較：點時期條帶入前後兩個時期
+  await page.getByTestId('era-strip').getByRole('button').nth(1).click()
+  await expect(page.getByTestId('compare-result')).toContainText('2018–2019')
+  await expect(page.getByTestId('compare-result')).toContainText('transformer')
   await shot(page, '02-timeline')
 
   await page.getByTestId('reps').locator('a.paper-title').first().click()
@@ -27,17 +50,32 @@ test('入口 → 時間軸 → 垂直檢索主流程', async ({ page }) => {
   await expect(page.getByTestId('col-before')).toBeVisible()
   await expect(page.getByText('被種子引用').first()).toBeVisible()
   await expect(page.getByText('僅標題相似').first()).toBeVisible()
+  // 清單上方的白話搜尋條件；filter JSON 收在「技術細節」（F8）
+  const qiBefore = page.getByTestId('col-before').getByTestId('query-inspector')
+  await expect(qiBefore).toContainText('全 arXiv')
+  await expect(qiBefore).toContainText('首次上傳早於')
+  await qiBefore.getByText('技術細節').click()
+  await expect(qiBefore.getByTestId('query-filter')).toContainText('v1_ts')
+  // 原本沒有引用資料的論文，由 /openalex/enrich 補上被引次數
+  await expect(page.getByTestId('col-before').getByText('被引 12 次')).toBeVisible()
   await page.getByTestId('order-llm').click()
   await expect(page.getByTestId('col-before').getByText('方法前身').first()).toBeVisible()
+  // 關係判讀完成後的脈絡圖；點一篇會捲到清單中的那篇
+  await expect(page.getByTestId('lineage')).toBeVisible()
+  await expect(page.getByTestId('lineage-method_precursor').getByTestId('lineage-node')).toHaveCount(2)
+  await page.getByTestId('lineage').getByTestId('lineage-node').first().click()
+  await expect(page.locator('.paper.flash')).toHaveCount(1)
   await page.getByTestId('only-evidence').check()
   await expect(page.getByTestId('col-before').getByTestId('result')).toHaveCount(1)
   await page.getByTestId('only-evidence').uncheck()
   await page.getByTestId('scope-cs.CL').click()
   await expect(page.getByTestId('col-before').getByTestId('result')).toHaveCount(3)
+  await expect(page.getByTestId('col-after').getByTestId('query-inspector')).toContainText('只看 cs.CL')
   await page.getByTestId('result').first().locator('input[type=checkbox]').check()
   await expect(page.getByTestId('tray')).toBeVisible()
   await page.getByTestId('draft-go').click()
   await expect(page.getByTestId('draft')).toContainText('草稿')
+  await expect(page.getByTestId('draft-groups')).toContainText('詞向量方法')
   await shot(page, '03-vertical')
   await page.getByTestId('drawer-close').click()
 
@@ -52,6 +90,14 @@ test('LLM 503 時 AI 解讀按鈕優雅隱藏', async ({ page }) => {
   await page.getByTestId('nl-go').click()
   await expect(page.getByTestId('nl-box')).toBeHidden()
   await expect(page.getByTestId('nl-off')).toBeVisible()
+})
+
+test('候選都沒有被引排名時，搜尋說明寫依相似度排序', async ({ page }) => {
+  await page.goto('/timeline/category/cs.LG?year=2021')
+  await expect(page.getByTestId('reps').getByTestId('query-line')).toContainText('依相似度排序（沒有被引排名資料）')
+  await expect(page.getByTestId('reps').getByTestId('query-line')).not.toContainText('再依被引排名排序')
+  await expect(page.getByTestId('rank-coverage')).toContainText('被引排名涵蓋 0%')
+  await expect(page.getByTestId('reps').locator('.paper').first()).toContainText('被引 22,000 次')
 })
 
 test('自然語言解讀帶年份範圍進時間軸', async ({ page }) => {

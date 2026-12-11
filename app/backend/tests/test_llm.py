@@ -291,33 +291,173 @@ def test_offline_replays_cache(tmp_path, small_store, cl_rows, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# shift
+# shift（轉變卡，v2）
 # ---------------------------------------------------------------------------
-def test_shift_renumbers_and_validates(tmp_path, small_store, cl_rows):
-    prev, cur = cl_rows[:3], cl_rows[3:6]
-    first = resp({"text": "Focus moved from A [1] to B [5] and C [12]."})      # 12 不存在
-    second = resp({"text": "Focus moved from A [2] to B [5, 4]; also [2]."})
+def card(headline="從 A 轉向 B", before=(("A 方法", [1]),), after=(("B 模型", [3]),), continuing=()):
+    """組一個轉變卡回應；各邊是 (point, cites) 的序列。"""
+    pts = lambda xs: [{"point": p, "cites": list(c)} for p, c in xs]
+    return resp({"headline": headline, "before": pts(before), "after": pts(after), "continuing": pts(continuing)})
+
+
+def walk_schema(node):
+    """走過 JSON schema 的所有 dict 節點。"""
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from walk_schema(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from walk_schema(v)
+
+
+@pytest.mark.parametrize("schema", [tasks.SHIFT_SCHEMA, tasks.RW_SCHEMA, tasks.RELATIONS_SCHEMA, tasks.PARSE_SCHEMA])
+def test_schemas_use_supported_features_only(schema):
+    """結構化輸出不支援 minItems／maxItems／maxLength 等限制（messages.create 不會幫忙拿掉）；物件都要封閉。"""
+    banned = {"minItems", "maxItems", "minLength", "maxLength", "minimum", "maximum", "multipleOf", "pattern"}
+    for node in walk_schema(schema):
+        assert not banned & set(node), node
+        if node.get("type") == "object":
+            assert node["additionalProperties"] is False
+            assert set(node["required"]) == set(node["properties"])
+
+
+def test_text_units_and_clip():
+    assert tasks.text_units("從詞彙資源轉向分散式詞向量") == 13
+    assert tasks.text_units("以 Transformer 預訓練語言模型取代 RNN") == 12          # 英文詞各算 1
+    assert tasks.text_units("GPT-3.5, word2vec and pre-training.") == 4
+    # 標點不算：中日韓區段裡的 、「」・ 和全形 ，（） 一致
+    assert tasks.text_units("「BERT」、「GPT」與 ELMo 比較") == tasks.text_units("（BERT），（GPT）與 ELMo 比較") == 6
+    assert tasks.text_units("cs.CL・2013。") == 2 and tasks.text_units("〇々カタ한국") == 6
+    assert tasks.clip_units("從詞彙資源轉向分散式詞向量", 5) == "從詞彙資源…"
+    assert tasks.clip_units("短標題", 5) == "短標題"
+    assert tasks.clean_text("  以 WordNet [1, 2] 計算語意距離。 ") == "以 WordNet 計算語意距離"
+
+
+def test_shift_card_renumbers_and_validates(tmp_path, small_store, cl_rows):
+    prev, cur = cl_rows[:3], cl_rows[3:6]               # 編號：前一年 1..3、當年 4..6
+    first = card(before=[("A 方法", [2]), ("舊資料集", [5])],          # 5 是當年的論文，不能放 before
+                 after=[("B 模型", [12])])                               # 12 不存在 → after 變空
+    second = card(before=[("A 方法 [2]", [2, 1]), ("C 任務。", [3])],
+                  after=[("B 模型", [5, 4]), ("D 資料", [6])],
+                  continuing=[("翻譯仍是主要應用", [1, 4])])
     fake = FakeClient(first, second)
     api = make_app(small_store, make_service(tmp_path, fake))
-    r = api.post("/api/llm/shift", json={"entity_id": "cs.CL", "year": 2009, "prev_rows": prev, "rows": cur})
+    r = api.post("/api/llm/shift", json={"entity_id": "cs.CL", "year": 2009, "prev_year": 2008,
+                                         "prev_rows": prev, "rows": cur})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert len(fake.calls) == 2 and "[12]" in fake.calls[1]["messages"][2]["content"]
-    assert fake.calls[0]["output_config"]["effort"] == "medium"
-    # 依出現順序：2→1, 5→2, 4→3
-    assert body["cited_rows"] == [prev[1], cur[1], cur[0]]
-    assert body["summary"] == "Focus moved from A [1] to B [2, 3]; also [1]."
-    assert set(body["cited_rows"]) <= set(prev + cur)
-    assert body["source"] == "live"
+    assert len(fake.calls) == 2
+    feedback = fake.calls[1]["messages"][2]["content"]
+    assert "[5]" in feedback and "[12]" in feedback and "`before`" in feedback
+    kw = fake.calls[0]
+    assert kw["output_config"]["effort"] == "medium"
+    assert kw["output_config"]["format"] == {"type": "json_schema", "schema": tasks.SHIFT_SCHEMA}
+    # 依 before → after → continuing 第一次出現的順序：2→1, 1→2, 3→3, 5→4, 4→5, 6→6
+    assert body["headline"] == "從 A 轉向 B"
+    assert body["before"] == [{"point": "A 方法", "cites": [1, 2]}, {"point": "C 任務", "cites": [3]}]
+    assert body["after"] == [{"point": "B 模型", "cites": [4, 5]}, {"point": "D 資料", "cites": [6]}]
+    assert body["continuing"] == [{"point": "翻譯仍是主要應用", "cites": [2, 5]}]
+    assert body["cited_rows"] == [prev[1], prev[0], prev[2], cur[1], cur[0], cur[2]]
+    assert body["summary"] == ("從 A 轉向 B\n2008 年：A 方法 [1, 2]；C 任務 [3]\n"
+                               "2009 年：B 模型 [4, 5]；D 資料 [6]\n延續：翻譯仍是主要應用 [2, 5]")
+    assert (body["prev_year"], body["year"]) == (2008, 2009)
+    assert body["source"] == "live" and body["model"] == "claude-opus-5-5"
+    # 每點至少一個合法引用；before 只引前一年、after 只引當年
+    rows_of = lambda pts: {body["cited_rows"][k - 1] for p in pts for k in p["cites"]}
+    assert rows_of(body["before"]) <= set(prev) and rows_of(body["after"]) <= set(cur)
 
 
-def test_shift_drops_invalid_after_retry(tmp_path, small_store, cl_rows):
-    prev, cur = cl_rows[:2], cl_rows[2:4]
-    bad = resp({"text": "Shift from [1] to [3] and [40]."})
+def test_shift_drops_invalid_points_after_retry(tmp_path, small_store, cl_rows):
+    prev, cur = cl_rows[:2], cl_rows[2:4]               # 前一年 1..2、當年 3..4
+    long_headline = "從" + "很長的標題文字" * 6            # 43 字
+    bad = card(headline=long_headline,
+               before=[("好的舊重心", [1]), ("只引當年", [3]), ("太長" * 25, [1]),
+                       ("第二個好點", [2, 9]), ("第三個好點", [1]), ("第四個好點", [2])],
+               after=[("新重心", [4, 1])],
+               continuing=[("延續一", [1]), ("延續二", [3])])
     fake = FakeClient(bad, bad)
-    out = tasks.shift(make_service(tmp_path, fake), small_store, "cs.CL", 2009, prev, cur)
-    assert out["summary"] == "Shift from [1] to [2] and."
-    assert out["cited_rows"] == [prev[0], cur[0]]
+    out = tasks.shift(make_service(tmp_path, fake), small_store, "cs.CL", 2009, prev, cur, prev_year=2008)
+    assert len(fake.calls) == 2
+    feedback = fake.calls[1]["messages"][2]["content"]
+    for s in ("headline is too long", "has 6 points", "`before` point 3 is too long", "[3]", "[9]", "`continuing` has 2"):
+        assert s in feedback, s
+    assert tasks.text_units(out["headline"]) == tasks.SHIFT_HEADLINE_MAX and out["headline"].endswith("…")
+    assert out["before"] == [{"point": "好的舊重心", "cites": [1]}, {"point": "第二個好點", "cites": [2]},
+                             {"point": "第三個好點", "cites": [1]}]
+    assert out["after"] == [{"point": "新重心", "cites": [3]}]
+    assert out["continuing"] == [{"point": "延續一", "cites": [1]}]
+    assert out["cited_rows"] == [prev[0], prev[1], cur[1]]
+
+
+def test_shift_empty_side_is_invalid_output(tmp_path, small_store, cl_rows):
+    bad = card(before=[("舊", [1])], after=[("新但引了前一年", [1])])   # after 沒有合法的點
+    fake = FakeClient(bad, bad)
+    service = make_service(tmp_path, fake)
+    api = make_app(small_store, service)
+    r = api.post("/api/llm/shift", json={"entity_id": "cs.CL", "year": 2009,
+                                         "prev_rows": cl_rows[:2], "rows": cl_rows[2:4]})
+    assert r.status_code == 502 and r.json()["detail"] == "llm_invalid_output"
+    assert len(fake.calls) == 2 and service.cache.count() == 0
+
+
+def test_shift_terms_hint_prompt_and_cache_key(tmp_path, small_store, cl_rows, monkeypatch):
+    fake = FakeClient(card(), card())
+    service = make_service(tmp_path, fake)
+    api = make_app(small_store, service)
+    base = {"entity_id": "cs.CL", "year": 2019, "prev_year": 2018, "prev_rows": cl_rows[:2], "rows": cl_rows[2:4]}
+    terms = {"down": ["recurrent", " <b>lstm</b> ", "recurrent"], "up": ["transformer", "bert"]}
+
+    r = api.post("/api/llm/shift", json={**base, "terms": terms})
+    assert r.status_code == 200, r.text
+    prompt = fake.calls[0]["messages"][0]["content"]
+    assert "<terms>" in prompt and "noisy" in prompt and "<b>" not in prompt
+    assert "more prominent in 2018: recurrent, b lstm /b\n" in prompt
+    assert "more prominent in 2019: transformer, bert\n" in prompt
+    # 同樣的 terms：快取命中
+    assert api.post("/api/llm/shift", json={**base, "terms": terms}).json()["source"] == "cache"
+    # 沒有 terms：不同的快取鍵、prompt 不含提示
+    r2 = api.post("/api/llm/shift", json={**base, "terms": None})
+    assert r2.json()["source"] == "live" and len(fake.calls) == 2
+    assert "<terms>" not in fake.calls[1]["messages"][0]["content"]
+    # 兩邊都空的 terms 等同沒有 terms
+    assert api.post("/api/llm/shift", json={**base, "terms": {"down": [], "up": []}}).json()["source"] == "cache"
+    assert api.post("/api/llm/shift", json=base).json()["source"] == "cache"
+    assert len(fake.calls) == 2
+
+    # 離線重播（demo 路徑）：同樣的請求只讀快取
+    monkeypatch.setattr(config, "DEMO_OFFLINE", True)
+    replay = make_app(small_store, make_service(tmp_path)).post("/api/llm/shift", json={**base, "terms": terms})
+    assert replay.status_code == 200 and replay.json()["source"] == "cache"
+    assert replay.json()["before"] == r.json()["before"]
+
+
+def test_shift_terms_validation(tmp_path, small_store, cl_rows):
+    fake = FakeClient()
+    api = make_app(small_store, make_service(tmp_path, fake))
+    base = {"entity_id": "cs.CL", "year": 2019, "prev_rows": cl_rows[:2], "rows": cl_rows[2:4]}
+    for terms in ({"down": [f"w{i}" for i in range(tasks.MAX_TERMS + 1)], "up": []},
+                  {"down": [], "up": ["x" * (tasks.MAX_TERM_LEN + 1)]},
+                  {"down": "recurrent", "up": []}):
+        assert api.post("/api/llm/shift", json={**base, "terms": terms}).status_code == 422, terms
+    assert fake.calls == []
+
+
+def test_prompt_versions_per_task(tmp_path, small_store, cl_rows):
+    """shift 與 related-work 改 v2；relations 與 parse-query 維持 v1，既有快取（鍵完全不變）繼續命中。"""
+    assert (tasks.RELATIONS_PROMPT_VERSION, tasks.PARSE_PROMPT_VERSION) == ("v1", "v1")
+    assert (tasks.SHIFT_PROMPT_VERSION, tasks.RW_PROMPT_VERSION) == ("v2", "v2")
+    service = make_service(tmp_path, FakeClient())       # 呼叫 API 就會失敗
+    seed, rows = cl_rows[0], cl_rows[1:3]
+    old_rel = {"v": "v1", "seed_row": seed, "rows": rows, "lang": "zh-TW"}
+    service.cache.put(cache_key("relations", service.model, old_rel), "relations", service.model, old_rel,
+                      {"results": []})
+    assert tasks.relations(service, small_store, seed, rows)["source"] == "cache"
+    old_pq = {"v": "v1", "text": "NLP after 2008", "vocab_n": len(small_store.labels_vocab)}
+    service.cache.put(cache_key("parse-query", service.model, old_pq), "parse-query", service.model, old_pq,
+                      {"entity_type": None, "entity_id": None, "year_from": 2009, "year_to": None, "query_text": ""})
+    assert tasks.parse_query(service, small_store, "NLP  after 2008")["source"] == "cache"
+    assert tasks.shift_task(small_store, "cs.CL", 2009, cl_rows[:2], cl_rows[2:4]).cache_input["v"] == "v2"
+    assert tasks.related_work_task(small_store, seed, rows).cache_input["v"] == "v2"
 
 
 # ---------------------------------------------------------------------------
@@ -358,24 +498,77 @@ def test_parse_query_fixes_case_and_range(tmp_path, small_store):
 
 
 # ---------------------------------------------------------------------------
-# related-work
+# related-work（v2：多 groups）
 # ---------------------------------------------------------------------------
-def test_related_work_references(tmp_path, small_store, cl_rows):
-    seed, rows = cl_rows[0], cl_rows[1:4]
+def rw(text, groups=None):
+    return resp({"text": text, **({"groups": groups} if groups is not None else {})})
+
+
+def test_related_work_references_and_groups(tmp_path, small_store, cl_rows):
+    seed, rows = cl_rows[0], cl_rows[1:4]               # 種子 1、選取 2..4
     text = "Prior work [3] builds on [1]; others [2, 4] differ."
-    fake = FakeClient(resp({"text": text}))
+    groups = [{"name": "Embedding methods", "cites": [3, 1]}, {"name": "Other tasks", "cites": [4, 2]}]
+    fake = FakeClient(rw(text, groups))
     api = make_app(small_store, make_service(tmp_path, fake))
     r = api.post("/api/llm/related-work", json={"seed_row": seed, "rows": rows})
     assert r.status_code == 200, r.text
     body = r.json()
+    assert len(fake.calls) == 1
     assert fake.calls[0]["output_config"]["effort"] == "medium"
+    assert fake.calls[0]["output_config"]["format"]["schema"] == tasks.RW_SCHEMA
+    assert "`groups`" in fake.calls[0]["messages"][0]["content"]
     assert body["paragraph"] == "Prior work [1] builds on [2]; others [3, 4] differ."
     assert [x["n"] for x in body["references"]] == [1, 2, 3, 4]
     assert [x["row"] for x in body["references"]] == [rows[1], seed, rows[0], rows[2]]
     for ref in body["references"]:
         p = small_store.paper(ref["row"])
         assert p["arxiv_id"] in ref["citation"] and p["v1"][:4] in ref["citation"]
+    # groups 用 references[].n 的編號
+    assert body["groups"] == [{"name": "Embedding methods", "cites": [1, 2]}, {"name": "Other tasks", "cites": [3, 4]}]
     assert body["source"] == "live"
+
+
+def test_related_work_groups_cleaned_after_retry(tmp_path, small_store, cl_rows):
+    seed, rows = cl_rows[0], cl_rows[1:4]
+    text = "Prior work [3] builds on [1] and [2]."          # 4 沒被引用；對應 3→1, 1→2, 2→3
+    long_name = "word " * 25
+    groups = [{"name": "A", "cites": [3, 9]},            # 9 不存在
+              {"name": "B", "cites": [3, 2]},            # 3 重複
+              {"name": "C", "cites": [4]},               # 段落沒引用 4 → 整組丟掉
+              {"name": long_name, "cites": [1]},         # 名稱太長 → 截斷
+              {"name": "E", "cites": [2]}]               # 2 重複 → 整組丟掉；而且共 5 組
+    bad = rw(text, groups)
+    fake = FakeClient(bad, bad)
+    out = tasks.related_work(make_service(tmp_path, fake), small_store, seed, rows)
+    assert len(fake.calls) == 2
+    feedback = fake.calls[1]["messages"][2]["content"]
+    for s in ("got 5", "[9]", "does not cite", "repeats papers [3]", "name is too long"):
+        assert s in feedback, s
+    assert out["paragraph"] == "Prior work [1] builds on [2] and [3]."
+    assert [g["cites"] for g in out["groups"]] == [[1], [3], [2]]
+    assert [g["name"] for g in out["groups"]][:2] == ["A", "B"]
+    assert out["groups"][2]["name"].endswith("…")
+    assert tasks.text_units(out["groups"][2]["name"]) == tasks.RW_GROUP_NAME_MAX
+    # 每篇最多一組
+    flat = [n for g in out["groups"] for n in g["cites"]]
+    assert len(flat) == len(set(flat))
+
+
+def test_related_work_single_group_dropped(tmp_path, small_store, cl_rows):
+    seed, rows = cl_rows[0], cl_rows[1:3]
+    bad = rw("A [2] and B [3].", [{"name": "Everything", "cites": [2, 3]}])
+    fake = FakeClient(bad, bad)
+    out = tasks.related_work(make_service(tmp_path, fake), small_store, seed, rows)
+    assert len(fake.calls) == 2 and "got 1" in fake.calls[1]["messages"][2]["content"]
+    assert out["groups"] == [] and out["paragraph"] == "A [1] and B [2]."
+
+
+def test_related_work_without_groups_field(tmp_path, small_store, cl_rows):
+    """沒有 groups 欄位（v1 格式）時不重試，groups 為空清單。"""
+    seed, rows = cl_rows[0], cl_rows[1:3]
+    fake = FakeClient(rw("A [2] and B [3]."))
+    out = tasks.related_work(make_service(tmp_path, fake), small_store, seed, rows)
+    assert len(fake.calls) == 1 and out["groups"] == []
 
 
 # ---------------------------------------------------------------------------

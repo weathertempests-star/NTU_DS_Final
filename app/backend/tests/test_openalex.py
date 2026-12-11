@@ -37,6 +37,7 @@ def oa(tmp_path, monkeypatch):
         except OSError:                 # Windows 未開開發人員模式時不能建 symlink，改複製
             shutil.copy2(SMALL_CACHE / f, cdir / f)
     monkeypatch.setattr(config, "DATA_CACHE_DIR", cdir)
+    monkeypatch.setattr(store, "BACKGROUND_REFRESH", False)     # 快照過期時同步重建，結果可預期
     store.reset_cache()
     yield type("OA", (), {"config": config, "common": common, "crawler": crawler,
                           "store": store, "report": report, "dir": cdir,
@@ -83,6 +84,22 @@ def insert(oa, recs):
         "oa_percentile, authors_json, refs_json) VALUES (?,?,?,?,?,?,?,?)",
         [(r, oa.ids[r], st, wid, cbc, pct, "[]", json.dumps(list(refs)))
          for r, st, wid, cbc, pct, refs in recs])
+    con.commit()
+    con.close()
+    oa.store.reset_cache()
+
+
+def complete_groups(oa, rows):
+    """把 rows 所屬「v1 年 × first_label」組中其餘還沒有紀錄的列寫成 not_found，讓組的抓取覆蓋率 = 1。
+
+    百分位保護：覆蓋率 < COVERAGE_MIN 的組不算百分位；not_found 算進覆蓋率、不進母體。
+    """
+    key = oa.store._group_keys()
+    groups = np.unique(key[np.asarray(rows, dtype=np.int64)])
+    members = np.flatnonzero(np.isin(key, groups[groups >= 0]))
+    con = oa.common.open_rw(oa.db)
+    con.executemany("INSERT OR IGNORE INTO works(row, arxiv_id, status) VALUES (?,?,?)",
+                    [(int(r), oa.ids[r], "not_found") for r in members])
     con.commit()
     con.close()
     oa.store.reset_cache()
@@ -276,11 +293,12 @@ def test_importance_percentile_within_group(oa):
     recs = [(int(r), "ok", f"W{r}", i, 0.9 if i == 39 else None, ()) for i, r in enumerate(big)]
     recs += [(int(r), "ok", f"W{r}", 5, None, ()) for r in small]
     insert(oa, recs)
+    complete_groups(oa, np.concatenate([big, small]))
     imp = oa.store.importance(np.concatenate([big[[0, 20, 39]], small[:1]]))
     top = imp[int(big[39])]
     assert top["source"] == "openalex" and top["cited_by_count"] == 39
     assert top["percentile"] == pytest.approx(39.5 / 40)
-    assert top["openalex_percentile"] == 0.9
+    assert top["openalex_percentile"] == 0.9 and top["group_coverage"] == 1.0
     assert imp[int(big[0])]["percentile"] == pytest.approx(0.5 / 40)
     assert imp[int(big[20])]["percentile"] == pytest.approx(20.5 / 40)
     assert imp[int(small[0])]["percentile"] is None and imp[int(small[0])]["cited_by_count"] == 5
@@ -291,6 +309,7 @@ def test_importance_ties_and_non_ok_rows(oa):
     recs = [(int(r), "ok", f"W{r}", 3, None, ()) for r in big[:39]]
     recs.append((int(big[39]), "not_found", None, None, None, ()))
     insert(oa, recs)
+    complete_groups(oa, big)
     imp = oa.store.importance([int(big[0]), int(big[39])])
     assert imp[int(big[0])]["percentile"] == pytest.approx(0.5)   # 母體 39 篇全部同分 → 中位排名 0.5
     assert imp[int(big[39])] == {"cited_by_count": None, "percentile": None,
@@ -300,9 +319,10 @@ def test_importance_ties_and_non_ok_rows(oa):
 def test_importance_cache_refresh(oa):
     big, _ = _group(oa, 40)
     insert(oa, [(int(r), "ok", f"W{r}", i, None, ()) for i, r in enumerate(big[:20])])
+    complete_groups(oa, big)
     assert oa.store.importance([int(big[0])])[int(big[0])]["percentile"] is None   # 20 < 30
     con = oa.common.open_rw(oa.db)
-    con.executemany("INSERT INTO works(row, status, openalex_id, cited_by_count) VALUES (?,?,?,?)",
+    con.executemany("INSERT OR REPLACE INTO works(row, status, openalex_id, cited_by_count) VALUES (?,?,?,?)",
                     [(int(r), "ok", f"W{r}", 100) for r in big[20:40]])
     con.commit()
     con.close()

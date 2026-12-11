@@ -1,6 +1,6 @@
 # Data Science 期末專案 Wiki — Part II（arXiv · Filtered ANN）
 
-> 最後更新：2026-12-10 · 範圍：Part II A–D（不含 Part I、不含分工）
+> 最後更新：2026-12-11（Part D batch2：介面迭代、轉變詞與時期、AI 轉變卡、OpenAlex 全量抓取） · 範圍：Part II A–D（不含 Part I、不含分工）
 
 ## 一句話
 
@@ -27,7 +27,7 @@
 | [04 Part II D 應用](04-application-d.md) | 使用情境、功能規格、時間軸與縱向查詢的定義 |
 | [05 OpenAlex 整合](05-openalex.md) | API key、arXiv → OpenAlex 比對、同名作者、重要程度指標、快取 |
 | [06 系統架構](06-system-architecture.md) | FastAPI + Vue、API 端點、資料流、目錄結構 |
-| [07 指標與評估](07-metrics-evaluation.md) | 轉向強度、代表作、縱向查詢的計算；評估方法 |
+| [07 指標與評估](07-metrics-evaluation.md) | 轉向程度（三級）、轉變詞、時期、代表作、縱向查詢的計算；評估方法 |
 | [08 發現與限制](08-findings-limitations.md) | 真實資料的發現與已知限制 |
 | [09 程式與快取](09-scripts-and-cache.md) | `analysis/` 內各程式的用途、輸入輸出、執行時間 |
 | [10 交付清單](10-deliverables.md) | 簡報、報告、影片、程式的檢查清單 |
@@ -43,9 +43,10 @@
 | D 的介面設計稿 | ✅ 完成（設計畫布；C1 頁需改為縱向查詢，見 [04](04-application-d.md)） |
 | Part II A／B benchmark | ✅ 完成（1,000 題：A recall 1.0000／43.3 ms；B recall 0.3250／1.97 ms；見 [02](02-benchmark-a-b.md)） |
 | Part II C 方法 | ✅ 完成（`FilterRouter`：recall 1.0000／1.22 ms；見 [03](03-method-c.md)） |
-| OpenAlex 整合 | 🟡 `cs.CL` 38,147 篇已抓完（費用 0）；其餘類別未抓；見 [05](05-openalex.md) |
-| FastAPI + Vue 原型 | 🟡 類別時間軸 → 代表作 → 縱向查詢 → LLM 判讀已對真實資料跑通；作者時間軸未做 |
-| 簡報（12/15）、報告與影片（12/28） | ⬜ 未開始 |
+| OpenAlex 整合 | 🟡 cs.CL 38,147 篇已抓完。全量 2.1M 篇背景抓取中，費用 0，預計 12/12 晚上完成；12/11 17:42 時 cs.CV 59%、cs.LG 18%、stat.ML 12%。新增覆蓋率端點、即時補抓、百分位保護；見 [05](05-openalex.md) |
+| FastAPI + Vue 原型 | 🟡 類別時間軸 → 代表作 → 縱向查詢 → LLM 判讀已對真實資料跑通。batch2（12/11）加上：篇數標示、轉向程度三級＋說明卡、轉變詞與時期條、AI 轉變卡、白話搜尋條件、兩段比較、縱向脈絡圖、related-work 分組大綱。見 [04](04-application-d.md)。作者時間軸未做 |
+| 轉向指標評估（D1） | ✅ 建議 12/28 仍用倍數，扣雜訊差距只當補充；見 [07](07-metrics-evaluation.md)、[評估報告](../reports/2026-12-11-shift-metric-evaluation.md) |
+| 簡報（12/15）、報告與影片（12/28） | ⬜ 未開始；12/15 前要在抓取完成後重建 demo 快取，見 [10](10-deliverables.md) |
 
 ## 快速開始
 

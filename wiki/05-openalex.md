@@ -2,14 +2,79 @@
 
 [← 回首頁](README.md)
 
-## 實作後更正（2026-12-10，以實際請求量測為準）
+## batch2 更新（2026-12-11）
 
 下面各節若與本節衝突，以本節為準。
+
+### 全量抓取（D2、D3）
+
+- **背景程式：** `app/data_cache/run_crawl.sh` 背景執行 `python -m app.backend.openalex.crawler --rows-file app/data_cache/crawl_priority.npy --rps 25 --batch-size 500`。
+  - 依優先順序抓全部 2,138,591 筆。只用免費的單筆 DOI 端點；遇到花費就以 exit 2 停止；其他錯誤等 60 秒後續抓，最多 40 次。
+  - **不要停它，也不要刪除 `openalex.sqlite`、`crawl_priority.npy`、`crawl.log`。**
+- **D3 = 免費額度內盡量多抓：** 單筆 DOI 查詢費用為 0，所以全量也不花錢。速率上限是免費 key 的每秒 30 次：爬蟲設 25 次（實測約 21 次），即時補抓 4 次。
+- **優先順序（`crawl_priority.npy`）：**
+
+| 段 | 內容 | 列數 | 扣掉已抓的 cs.CL 後要抓 |
+|---|---|---|---|
+| 1 | 首頁建議的 cs.CV、cs.LG、stat.ML（any-label） | 189,688 | 178,294 |
+| 2 | 其餘 cs、stat、eess（累計） | 515,367 | 477,220（累計） |
+| 3 | 其他全部 | 2,138,591 | 2,100,444（累計） |
+
+- **進度快照（2026-12-11 17:42 台北，唯讀查 `openalex.sqlite`）：**
+  - 85,152 筆，全部 ok；not_found 0、error 0，費用 0。
+  - 依目前速度推估（約每秒 21 筆）：cs.CV 覆蓋率 18:00 前後到 0.9；cs.LG、stat.ML 約 19:10–19:25 到 0.9；cs／stat／eess 約 12/11 23:20 抓完；全量約 12/12 20:45 抓完（爬蟲自己估 1,625 分鐘）。
+
+| 類別 | 已抓／總數 | 覆蓋率 |
+|---|---|---|
+| cs.CL | 38,147／38,147 | 1.000 |
+| cs.CV | 49,104／82,771 | 0.593 |
+| cs.LG | 21,524／120,711 | 0.178 |
+| stat.ML | 6,801／56,138 | 0.121 |
+
+### 覆蓋率端點
+
+`GET /api/openalex/coverage?labels=cs.CL,cs.CV` → `{"labels": {"cs.CL": {"total", "fetched", "ok", "coverage"}}}`
+
+- fetched 是 status 為 ok 或 not_found 的筆數，coverage = fetched ÷ total。類別用 any-label，與時間軸相同。
+- 未知類別略過；`labels` 為空時回 `{"labels": {}}`；超過 200 個類別回 422。結果最多 30 秒更新一次。
+- 首頁用它決定標籤：
+  - ≥ 0.9：「含引用證據」。
+  - 0 到 0.9 之間：「引用資料 63%」（無條件捨去）。
+  - 0：「尚無引用資料」。
+  - 請求失敗時不顯示標籤。
+
+### 百分位保護（`openalex/store.py`）
+
+- **條件：** 要同時滿足兩項才計算自算百分位：「v1 年 × first_label」群組的抓取覆蓋率 ≥ 0.9（`COVERAGE_MIN`），以及原本的母體 ≥ 30。
+  - 覆蓋率 = 群組中 ok 或 not_found 的筆數 ÷ 資料集中該群組的總筆數。not_found 算進覆蓋率，但不算進母體；error 兩邊都不算。
+- **原因：** 只補抓畫面上的幾篇時，母體會偏向「相似結果」，百分位會失真。
+- **`group_coverage`：** `importance` 多這個欄位（0–1，或 null），**只出現在 `source = "openalex"` 的紀錄**。`source = "none"` 的紀錄維持原本 4 個鍵。
+- **影響：** cs.CL 有百分位的論文從 95.8% 降到 79.6%。原因是 first_label 不是 cs.CL 的交叉列出論文，所在群組還沒抓完。抓完後會回升。
+- **標章提示：** 只有「被引 N 次」、沒有百分位的標章，提示會寫「同年、同類別的論文只抓到 X% 的引用資料，暫不計算被引排名」。
+
+### 即時補抓（`openalex/live.py`、`POST /api/openalex/enrich`）
+
+body `{"rows": [int], "seed_row": int | null}`（rows 1–60 筆）→ `{"importance", "evidence", "fetched", "offline"}`
+
+- **查詢對象：** 只查沒有紀錄或 status = error 的 row，種子先查。沿用爬蟲的 `fetch_one`、`parse_work` 與花費檢查。
+- **速率與逾時：** 每秒 4 次、4 條連線；網路階段整體逾時 12 秒，沒查完的 row 略過。
+- **寫入：**
+  - 只寫 ok／not_found，不會覆蓋爬蟲已寫入的 ok／not_found。
+  - busy timeout 10 秒；寫入失敗只記 WARNING。
+  - `fetched` = 這次實際寫入的筆數。
+- **停用條件：** 遇到花費 > 0，或整個行程累計超過 3 次回應缺少費用標頭時，立刻停止，並在這個行程內停用即時查詢。
+- **`offline: true` 的三種情況：** `DEMO_OFFLINE=1`；已停用；沒有網路後的 60 秒冷卻期。
+- **錯誤回應：** rows 為空或超過 60 筆回 422；rows 或 seed_row 超出範圍回 404；`seed_row` 為 null 時 `evidence` 為 null。
+- **實測：** 真實 OpenAlex 煙霧測試 26 次，費用 0。縱向頁「全 arXiv」範圍的 20 篇補抓後都是 source = openalex；再呼叫一次時 `fetched = 0`。
+
+## 實作後更正（2026-12-10，以實際請求量測為準）
+
+下面各節若與本節或上一節衝突，以較新的為準。
 
 - 查單篇用 `/works/doi:10.48550/arXiv.<id>`，費用 0；`/works/arxiv:<id>` 與列表請求每次 $0.0001，搜尋 $0.001。
 - 免費 key 每天 $1 額度、每秒 30 次；沒有 key 是每天 $0.10、每秒 10 次。
 - `citation_normalized_percentile` 常是 null（`cs.CL` 抽樣約 4 成，word2vec 也是）。重要程度改用自算百分位：同 v1 年份 × 第一個類別內 `cited_by_count` 的排名；群組少於 30 篇不算。
-- `cs.CL` 38,147 篇已全部抓到（費用 0），95% 有自算百分位。資料在 `app/data_cache/openalex.sqlite`（不進 git）。
+- `cs.CL` 38,147 篇已全部抓到（費用 0），95% 有自算百分位（batch2 加上百分位保護後暫時降到 79.6%，見上節）。資料在 `app/data_cache/openalex.sqlite`（不進 git）。
 - 引用證據：用 `referenced_works` 判斷「引用了種子」「被種子引用」。
 
 ## 用途
@@ -96,6 +161,8 @@ OpenAlex 不能直接用 arXiv id 查詢。`doi:` 篩選會同時比對 work 本
 | 速度 | 自己限制在每秒 10 個請求以下，所有執行緒共用同一個限速器 |
 
 ## 簡報前的預抓（避免現場斷線）
+
+> 2026-12-11：已改成全量背景抓取（見最上方 batch2 更新），下表只留作參考。簡報當下不要讓爬蟲還在寫入，否則百分位可能在中途改變、代表論文跟著換掉。
 
 | 對象 | 大約數量 |
 |---|---|
