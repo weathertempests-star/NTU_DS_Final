@@ -24,8 +24,10 @@ from pydantic import BaseModel, ValidationError
 from app.backend import config
 from app.backend.llm.cache import LLMCache, UsageLog, cache_key
 
-API_TIMEOUT_S = 180.0        # 單次請求逾時（秒）；SDK 另外會對 429/5xx/連線錯誤自動重試 2 次
-API_MAX_RETRIES = 2
+# 逾時與重試要讓最壞等待有上限（demo 現場不能讓前端轉圈好幾分鐘）。實測最慢的 relations 約 12 秒。
+# 一次 _create 最壞 = API_TIMEOUT_S × (1 + API_MAX_RETRIES) = 90 秒；驗證重試再一次時最壞約 180 秒。
+API_TIMEOUT_S = 45.0         # 單次請求逾時（秒）
+API_MAX_RETRIES = 1          # SDK 對 429/5xx/連線錯誤／逾時的自動重試次數
 
 
 class LLMUnavailable(Exception):

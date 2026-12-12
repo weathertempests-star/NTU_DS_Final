@@ -44,6 +44,6 @@ const crumbs = computed(() => {
   </header>
   <main><router-view :key="$route.path" /></main>
   <footer class="footer">
-    資料：arXiv 論文標題向量 2,138,591 筆（384 維）。引用資料來自 OpenAlex；AI 說明由 Claude 產生，請核對原文。
+    資料：arXiv 論文標題向量 2,138,591 筆（384 維）。引用資料來自 OpenAlex；AI 解讀與草稿由 Claude 產生，請核對原文。
   </footer>
 </template>

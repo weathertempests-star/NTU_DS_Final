@@ -1,4 +1,4 @@
-"""時間軸端點（WP3）的 API 測試：只掛 timeline router，資料用小型 Dataset/arxiv_small。
+"""時間軸端點（WP3；batch2 加 /timeline/compare）的 API 測試：只掛 timeline router，資料用小型 Dataset/arxiv_small。
 
 執行：.venv/bin/python -m pytest app/backend/tests/test_timeline_api.py -q
 """
@@ -11,6 +11,7 @@ from app.backend.api import timeline as api_timeline
 from app.backend.data import store as store_mod
 from app.backend.data.store import DataStore
 from app.backend.engine import base as engine_base
+from app.backend.services import terms as terms_svc
 from app.backend.services import timeline as svc
 
 SMALL_DATA = config.REPO_ROOT / "Dataset/arxiv_small"
@@ -41,10 +42,12 @@ def client(small_store, tmp_path, monkeypatch):
     engine_base._INSTANCES.pop("exact", None)
     monkeypatch.setattr(svc, "_cache_dir", lambda store, cache_dir: tmp_path)
     svc._mem_cache.clear()
+    terms_svc.reset_cache()
     app = FastAPI()
     app.include_router(api_timeline.router, prefix="/api")
     yield TestClient(app)
     svc._mem_cache.clear()
+    terms_svc.reset_cache()
     engine_base._INSTANCES.pop("exact", None)
     store_mod.set_store(None)
 
@@ -66,16 +69,47 @@ def test_timeline(client, tmp_path):
     for y in body["years"]:
         assert set(y) == {"year", "count", "shift", "incomplete"}
         if y["shift"] is not None:
-            assert {"obs", "null", "ratio", "p", "prev_year"} <= set(y["shift"])
-    assert list(tmp_path.glob("category_cs.CL_*.json"))
+            assert {"obs", "null", "ratio", "p", "prev_year", "level", "terms"} <= set(y["shift"])
+            assert y["shift"]["level"] in ("major", "moderate", "stable")
+            assert set(y["shift"]["terms"]) == {"down", "up"}
+    assert body["eras"] and set(body["eras"][0]) >= {"from", "to", "label", "vs_prev"}
+    assert body["eras"][0]["from"] == 2007 and body["eras"][-1]["to"] == 2010
+    assert list(tmp_path.glob("category_cs.CL_*.json")) and list(tmp_path.glob("terms_category_cs.CL_*.json"))
     r2 = client.get("/api/timeline", params={"entity_id": "cs.CL"})
     assert r2.json()["entity"]["source"] == "cache" and r2.json()["years"] == body["years"]
+    assert r2.json()["eras"] == body["eras"]
 
 
 def test_timeline_errors(client):
     assert client.get("/api/timeline", params={"entity_id": "no.such"}).status_code == 404
     assert client.get("/api/timeline", params={"entity_type": "x", "entity_id": "cs.CL"}).status_code == 400
     assert client.get("/api/timeline").status_code == 422
+
+
+def test_compare(client):
+    params = {"entity_type": "category", "entity_id": "hep-ph", "a_from": 2007, "a_to": 2008,
+              "b_from": 2009, "b_to": 2010}
+    r = client.get("/api/timeline/compare", params=params)
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"a", "b", "terms"}
+    assert body["a"]["from"] == 2007 and body["a"]["to"] == 2008 and body["a"]["count"] > 20
+    assert body["b"]["from"] == 2009 and body["b"]["to"] == 2010 and body["b"]["count"] > 20
+    assert set(body["terms"]) == {"down", "up"}
+    assert 0 < len(body["terms"]["up"]) <= 5 and 0 < len(body["terms"]["down"]) <= 5
+    no_type = {k: v for k, v in params.items() if k != "entity_type"}   # entity_type 預設 category
+    assert client.get("/api/timeline/compare", params=no_type).json() == body
+
+
+def test_compare_errors(client):
+    base = {"entity_id": "hep-ph", "a_from": 2007, "a_to": 2008, "b_from": 2009, "b_to": 2010}
+    get = lambda **kw: client.get("/api/timeline/compare", params={**base, **kw}).status_code
+    assert get(a_to=2009) == 400                              # a_to 必須小於 b_from
+    assert get(a_from=2009, a_to=2008) == 400                 # from > to
+    assert get(entity_id="cs.CL", b_from=2011, b_to=2012) == 400   # b 段不足 20 篇
+    assert get(entity_id="no.such") == 404
+    assert get(entity_type="x") == 400
+    assert client.get("/api/timeline/compare", params={"entity_id": "hep-ph", "a_from": 2007}).status_code == 422
 
 
 def test_representatives(client):

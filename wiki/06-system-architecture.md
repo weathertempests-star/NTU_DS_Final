@@ -16,29 +16,28 @@
                                                      OpenAlex REST API
 ```
 
-## 後端目錄（建議）
+## 後端目錄（2026-12-11 實際結構）
 
 前後端都放在 `Final/app/`：後端在 `app/backend/`，前端在 `app/frontend/`。
 
 ```
 app/backend/
-├── main.py              # 建立 FastAPI app、掛上路由、啟動時載入資料
-├── config.py            # 路徑、環境變數（OPENALEX_API_KEY）
-├── models.py            # pydantic 回應格式
-├── data/
-│   ├── store.py         # 載入向量、v1_ts、line_offsets；依 row 讀標題與 metadata
-│   └── indexes.py       # labels posting list、作者 rows、排序後的 v1_ts
-├── engine/
-│   ├── filters.py       # 通用 FastFilter：keyword → posting list，數值 → 排序陣列
-│   └── search.py        # SearchStrategy：exact／HNSW + selector／自適應 post-filter
+├── main.py              # 建立 FastAPI app、自動掛上 api/*.py 的 router
+├── config.py            # 路徑、環境變數（DEMO_OFFLINE、ANTHROPIC_API_KEY、OPENALEX_API_KEY…）
+├── data/store.py        # 載入向量、v1_ts、line_offsets、labels posting list；依 row 讀標題與 metadata
+├── engine/              # base.py（SearchResult、get_engine）、exact.py、filters.py（Qdrant 風格 filter → rows）
 ├── services/
-│   ├── timeline.py      # 每年篇數、重心、轉向強度、代表作
-│   ├── vertical.py      # 縱向查詢（前／後）、去重
-│   └── openalex.py      # API client、限速器、重試、SQLite 快取
-└── api/
-    ├── entities.py
-    ├── timeline.py
-    └── vertical.py
+│   ├── timeline.py      # 每年篇數、排列檢定、轉向程度、代表作、合併 terms／eras、compare
+│   ├── terms.py         # 轉變詞、時期、兩段比較（batch2）
+│   └── vertical.py      # 縱向查詢（前／後）、去重
+├── openalex/
+│   ├── crawler.py       # 背景抓取（免費 DOI 端點、限速、花費檢查）
+│   ├── live.py          # 即時補抓（batch2）
+│   ├── store.py         # importance、citation_evidence、label_coverage、百分位保護
+│   ├── common.py、report.py
+├── llm/                 # service.py（Claude 呼叫、驗證重試）、tasks.py（各任務 prompt 與 schema）、cache.py（SQLite）
+├── scripts/             # prepare_data.py、make_subset.py
+└── api/                 # core.py、timeline.py、vertical.py、llm.py、openalex.py
 ```
 
 每個函式只做一件事；`engine/` 與 Part C 交件的程式共用同一套邏輯。
@@ -49,11 +48,38 @@ app/backend/
 |---|---|---|---|
 | GET | `/api/health` | — | 載入狀態、資料筆數 |
 | GET | `/api/categories` | `q` | 符合的類別代碼與篇數 |
-| GET | `/api/authors/candidates` | `name` | OpenAlex 候選作者（ID、名字、機構、論文數、被引數） |
-| GET | `/api/timeline` | `entity_type`（`category`／`author`）、`entity_id`、`granularity`（預設 `year`） | 每個時間窗的篇數、轉向強度 |
+| GET | `/api/authors/candidates` | `name` | **未實作**（設計保留）：OpenAlex 候選作者。見 [08](08-findings-limitations.md) L16 |
+| GET | `/api/timeline` | `entity_type`（目前只有 `category`）、`entity_id` | 每年篇數、`shift`（obs、null、ratio、p、`level`、`terms`）、`eras` |
+| GET | `/api/timeline/compare` | `entity_type`、`entity_id`、`a_from`、`a_to`、`b_from`、`b_to` | 兩段的篇數與 ↓／↑ 各 ≤ 5 個詞；區間不合法或某段 < 20 篇回 400 |
 | GET | `/api/timeline/representatives` | 同上 + `year`、`k`（預設 5）、`n_candidates`（預設 20） | 代表作 + 查詢檢視器資料 |
 | GET | `/api/papers/{row}` | — | 單篇 metadata + OpenAlex 重要程度 |
-| POST | `/api/vertical` | `seed_row`、`scope`（`all`／`category`／`author`）、`scope_value`、`k`（預設 10） | `before`、`after` 兩個列表 + 兩組查詢檢視器資料 |
+| POST | `/api/vertical` | `seed_row`、`scope`（`all`／`category`）、`scope_value`、`k`（預設 10） | `before`、`after` 兩個列表 + 兩組查詢檢視器資料 |
+| POST | `/api/llm/shift` | `entity_id`、`year`、`prev_year`、`prev_rows`、`rows`、`terms`（可選）、`lang` | 轉變卡：`headline`、`before`／`after`／`continuing`（每點 `{point, cites}`）、`cited_rows`、`summary` |
+| POST | `/api/llm/relations` | `seed_row`、`rows` | 每篇的關係（方法前身／延伸／同問題／字面相似）與理由 |
+| POST | `/api/llm/related-work` | `seed_row`、`rows` | `paragraph`、`references`、`groups`（2–4 組，可能是 `[]`） |
+| POST | `/api/llm/parse-query` | `text` | 首頁自然語言搜尋 → 類別與年份 |
+| GET | `/api/openalex/coverage` | `labels`（逗號分隔） | 各類別的 total、fetched、ok、coverage |
+| POST | `/api/openalex/enrich` | `rows`（1–60 筆）、`seed_row` | 補抓後的 `importance`、`evidence`、`fetched`、`offline` |
+
+batch2 新增端點的詳細規則見 `docs/contracts/part-d.md` 末尾的「batch2 增補」；OpenAlex 端點見 [05](05-openalex.md)。
+
+### LLM 任務的版本號（`app/backend/llm/tasks.py`）
+
+| 任務 | 版本 | 說明 |
+|---|---|---|
+| relations | `RELATIONS_PROMPT_VERSION = "v1"` | 快取鍵與改版前逐字相同，舊快取繼續有效 |
+| parse-query | `PARSE_PROMPT_VERSION = "v1"` | 同上 |
+| shift | `SHIFT_PROMPT_VERSION = "v2"` | 結構化轉變卡；`terms` 正規化後放進快取鍵 |
+| related-work | `RW_PROMPT_VERSION = "v2"` | 多回傳 `groups` |
+
+- 原本共用的 `PROMPT_VERSION` 已移除。
+- **轉變卡的驗證：** 不合格時回饋重試一次。
+  - headline ≤ 30 字，過長時截斷並加「…」，空白算失敗。
+  - before、after 各 1–3 點；continuing 0–1 點；每點 ≤ 40 字，至少一個合法引用。
+  - before 只能引前一年、after 只能引當年。
+  - 第二次仍不合格就丟掉不合格的點；before 或 after 變成空的時回 502 `llm_invalid_output`。
+- **「字」的算法：** 中日韓字元一字算 1，英文或數字詞一個詞算 1。
+- **實測：** 4 張 demo 卡都第一次就通過驗證。6 次呼叫（4 shift、1 relations、1 related-work）共 0.1748 美元（`app/data_cache/llm_usage.jsonl`）。
 
 回應範例（`POST /api/vertical`，內容為示意）：
 
@@ -83,6 +109,25 @@ app/backend/
 | API | `src/api/client.js` 統一呼叫；開發時 Vite proxy 把 `/api` 轉到 `http://localhost:8000` |
 
 元件：`EntitySearch`、`AuthorCandidates`、`CountChart`、`ShiftChart`、`RepresentativeList`、`PaperCard`、`ScopeToggle`、`VerticalColumns`、`QueryInspector`。版面與配色沿用設計畫布。
+
+**實際檔案（2026-12-11）：**
+
+- **頁面：**
+  - `views/Home.vue`：搜尋與建議類別，含覆蓋率標籤。
+  - `views/Timeline.vue`：圖表、代表論文、AI 轉變卡、兩段比較。
+  - `views/Vertical.vue`：前後兩欄、脈絡圖、草稿抽屜。
+- **元件：**
+  - `ShiftCard`：轉變卡。
+  - `ShiftExplainer`：「怎麼算的？」說明卡。
+  - `EraStrip`：時期條。
+  - `LineageMap`：縱向脈絡圖。
+  - `QueryInspector`：白話句、條件標籤、技術細節。
+  - 其他：`ImportanceBadge`、`CiteText`、`TimeAxis`。
+- **lib：**
+  - `query.js`：`describeFilter`、`describeQuery`，把 filter JSON 轉成中文標籤。
+  - `categories.js`：`coverageChip`。
+  - 其他：`format.js`、`journey.js`、`theme.js`。
+- **API 呼叫：** 統一在 `src/api.js`。
 
 ## 資料載入與預處理
 
@@ -127,3 +172,12 @@ cd app/frontend && npx playwright test -c playwright.real.config.js   # 真實�
 ```
 
 後端需在 RAM 足夠（建議 ≥ 16 GB）的本機執行，並能連到 OpenAlex。Windows 可直接執行（`os.pread`、symlink、CRLF 已做相容處理）。
+
+### batch2 補充（2026-12-11）
+
+- **`API_TARGET`：** Vite 的 `/api` 代理目標預設是 `http://localhost:8000`，可以用 `API_TARGET` 改。8000 被其他後端佔用時，就把後端開在別的埠，例如 `API_TARGET=http://127.0.0.1:8010 npx playwright test -c playwright.real.config.js`。
+- **`--bypass-lock`：** Vite 8 同一個專案只允許一個 dev server（command lock）。使用者自己開著 `npm run dev` 時，e2e 的 dev server 會起不來，所以兩份 playwright 設定的 webServer 指令都加了 `--bypass-lock`。
+- **real e2e 就是 demo 快取的重建工具：** `e2e-real/real.spec.js` 會走完整條 demo 路徑（見 [04](04-application-d.md) §7），發出和簡報時完全相同的請求，所以快取鍵（rows、terms）一定一致。步驟：
+  1. 用 `DEMO_OFFLINE=0` 啟動後端，跑一次 real e2e，這次會真的呼叫 Claude，約 0.15–0.2 美元。
+  2. 改用 `DEMO_OFFLINE=1` 重啟，再跑一次。`llm_usage.jsonl` 不應新增任何行。
+- **pytest 的暫存目錄：** 本機 `%TEMP%\pytest-of-user` 沒有存取權限時，加 `--basetemp=<可寫目錄>`。

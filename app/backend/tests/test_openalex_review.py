@@ -13,8 +13,8 @@ import httpx
 import numpy as np
 import pytest
 
-from app.backend.tests.test_openalex import (FAKE_KEY, aid_of, insert, ok_resp, oa,  # noqa: F401
-                                             run_crawl, work_json)
+from app.backend.tests.test_openalex import (FAKE_KEY, aid_of, complete_groups, insert,  # noqa: F401
+                                             ok_resp, oa, run_crawl, work_json)
 
 
 LOOPBACK = ("127.0.0.1", "::1")   # Windows 的 asyncio 事件迴圈用本機 socketpair 建立自我管道
@@ -53,6 +53,7 @@ def test_percentile_population_boundary_exactly_min(oa):
     g = vals[counts >= m][0]
     rows = np.flatnonzero(key == g)[:m]
     insert(oa, [(int(r), "ok", f"W{r}", i, None, ()) for i, r in enumerate(rows[:m - 1])])
+    complete_groups(oa, rows)
     assert oa.store.importance([int(rows[0])])[int(rows[0])]["percentile"] is None
     insert(oa, [(int(rows[m - 1]), "ok", f"W{rows[m - 1]}", 1000, None, ())])
     imp = oa.store.importance([int(rows[0]), int(rows[m - 1])])
@@ -69,6 +70,7 @@ def test_percentile_bounds_and_groups_do_not_mix(oa):
     # 組 a：全部 0；組 b：全部 10**6。若組別混在一起，a 的百分位不會是 0.5。
     insert(oa, [(int(r), "ok", f"W{r}", 0, None, ()) for r in ra] +
                [(int(r), "ok", f"W{r}", 10**6, None, ()) for r in rb])
+    complete_groups(oa, np.concatenate([ra, rb]))
     imp = oa.store.importance(np.concatenate([ra[:3], rb[:3]]))
     for v in imp.values():
         assert v["percentile"] == pytest.approx(0.5)
@@ -82,10 +84,12 @@ def test_ok_with_null_cited_by_count_is_excluded(oa):
     rows = np.flatnonzero(key == g)[:32]
     insert(oa, [(int(r), "ok", f"W{r}", i, None, ()) for i, r in enumerate(rows[:30])] +
                [(int(r), "ok", f"W{r}", None, None, ()) for r in rows[30:]])
+    complete_groups(oa, rows)
     imp = oa.store.importance([int(rows[0]), int(rows[31])])
     assert imp[int(rows[0])]["percentile"] == pytest.approx(0.5 / 30)   # 母體 30，不是 32
     assert imp[int(rows[31])] == {"cited_by_count": None, "percentile": None,
-                                  "openalex_percentile": None, "source": "openalex"}
+                                  "openalex_percentile": None, "source": "openalex",
+                                  "group_coverage": 1.0}
 
 
 def test_missing_v1_row_has_no_percentile(oa):
@@ -139,7 +143,7 @@ def test_missing_npy_keeps_importance_working(oa):
     oa.store.reset_cache()
     out = oa.store.importance([0])[0]
     assert out == {"cited_by_count": 4, "percentile": None, "openalex_percentile": 0.1,
-                   "source": "openalex"}
+                   "source": "openalex", "group_coverage": None}
 
 
 # ---------------- store：引用證據 ----------------

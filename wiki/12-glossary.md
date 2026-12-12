@@ -20,7 +20,15 @@
 | 重心 | Centroid | 一組向量的平均，再 L2 normalize |
 | 漂移 | Drift | 相鄰兩個時間窗重心的 cosine 距離 |
 | 排列檢定 | Permutation test | 把兩組資料混合後隨機重分，估計「沒有差別」時的數值分布 |
-| 轉向強度 | Topic shift index | 實際漂移 ÷ 排列檢定的漂移平均；> 1 代表超過抽樣雜訊 |
+| 轉向強度（倍數） | Topic shift index（ratio） | 實際漂移 ÷ 排列檢定的漂移平均；> 1 代表超過抽樣雜訊。會隨篇數變大，不同年份不能比大小 |
+| 轉向程度 | Shift level | 依倍數與 p 值分三級：明顯轉向（≥ 3 且 p ≤ 0.01）、有變化（≥ 1.5 且 p ≤ 0.05）、平穩 |
+| 扣雜訊差距 | Excess drift（obs − null） | 實際漂移減掉排列檢定的平均；D1 的備選指標 B，只當補充 |
+| 轉變詞 | Shift terms | 相鄰兩年標題中，前一年（↓）與當年（↑）相對較常出現的詞；log-odds 加 informative Dirichlet prior |
+| 時期 | Era | 依明顯轉向的年份切出的區段（最多 4 段、每段 ≥ 2 年），各有 ≤ 2 個代表詞 |
+| 轉變卡 | Shift card | AI 說明的結構化呈現：headline、舊重心、新重心、延續，每點附引用編號 |
+| 引用資料覆蓋率 | OpenAlex coverage | 某類別已抓到 OpenAlex 資料（ok 或 not_found）的比例 |
+| 百分位保護 | Percentile guard | 群組（v1 年 × first_label）覆蓋率 < 0.9 時不算被引百分位 |
+| 即時補抓 | Enrich | 畫面上沒有 OpenAlex 資料的論文，當下用免費 DOI 端點查詢並寫入快取 |
 | 代表作 | Representative works | 每個時間窗中，先依語意取 top-N，再依重要程度排序的論文 |
 | 種子論文 | Seed paper | 使用者在時間軸上點選、作為縱向查詢起點的論文 |
 | 縱向查詢 | Vertical query | 以種子論文為查詢向量，分別找「之前」與「之後」的相似論文 |

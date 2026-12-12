@@ -40,8 +40,24 @@
 | 偶爾讀到空的 payload 行 | 掛載磁碟暫時讀取失敗 | `read_line()` 重開檔案再讀，最多 3 次 |
 | 背景程序被中止 | 該執行環境每次呼叫結束會清掉子程序 | 程式設計成 3 分鐘內跑完；在本機執行沒有這個限制 |
 
+## 後端快取（`app/data_cache/`，2026-12-11）
+
+正式後端的衍生資料與快取，不進 git。
+
+| 檔案 | 內容 | 誰寫入 |
+|---|---|---|
+| `timeline/category_<id>_<hash>.json` | 排列檢定結果（n_perm = 1,000）；鍵含資料簽章與 `CACHE_VERSION` | `services/timeline.py` |
+| `timeline/terms_category_<id>_<hash>.json` | 轉變詞、時期；鍵含參數、停用詞雜湊與 `TERMS_VERSION` | `services/terms.py` |
+| `openalex.sqlite`（含 `-wal`、`-shm`） | OpenAlex 離線表 `works` | 爬蟲、即時補抓 |
+| `crawl_priority.npy` | 全量抓取的 row 順序 | 一次性產生，**不要覆蓋** |
+| `run_crawl.sh`、`crawl.log` | 背景抓取腳本與進度 log | 背景爬蟲，**不要停、不要刪** |
+| `llm_cache.sqlite` | LLM 回應快取，供離線重播 | `llm/cache.py` |
+| `llm_usage.jsonl` | 每次真的呼叫 Claude 的 tokens、延遲（費用由此推算） | `llm/service.py` |
+
+目前已有時間軸快取的類別：cs.CL、cs.CV、cs.LG、stat.ML（含轉變詞），以及 cs.CR、astro-ph（只有排列檢定）。
+
 ## 待補
 
-- [ ] `v1_ts.npy`：秒級 v1 時間（縱向查詢的前／後判斷需要）
-- [ ] `arxiv_ids.npy`：依 [01](01-dataset.md) 規則還原的 arXiv id（OpenAlex 比對需要）
-- [ ] labels 的 posting list 預存成 `.npz`，加快後端啟動
+- [x] `v1_ts.npy`：秒級 v1 時間（縱向查詢的前／後判斷需要）。已由 `app/backend/scripts/prepare_data.py` 產生於 `app/data_cache/`
+- [x] arXiv id 還原：改存成 `app/data_cache/arxiv_ids.txt`（每行一個），同上
+- [x] labels 的 posting list 預存：`labels_vocab.json`、`labels_indptr.npy`、`labels_rows.npy`（CSR），同上

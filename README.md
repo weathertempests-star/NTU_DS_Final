@@ -4,7 +4,7 @@
 
 - **時間軸**：選一個類別（如 `cs.CL`），看每年篇數、研究方向轉向強度與每年代表作。
 - **縱向查詢**：點一篇論文，找出它的「前人研究」（更早、語意相近）與「後續發展」（更晚、語意相近）。
-- **引用證據與 AI 解讀**（選用）：OpenAlex 引用資料、Claude API 產生的摘要與排序。
+- **引用證據與 AI 解讀**（選用）：OpenAlex 引用資料；Claude API 的「AI 解讀」（查詢、年份轉變、論文關係）與「AI 草擬 related work」。
 
 技術：後端 FastAPI（Python），前端 Vue 3 + Vite，資料全部在本機 RAM。設計細節見 [wiki/](wiki/README.md)。
 
@@ -142,12 +142,13 @@ cp .env.example .env
 
 | 變數 | 必填？ | 說明 |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | 選填 | Claude API key，用於「AI 解讀」等 LLM 功能。到 <https://platform.claude.com/settings/keys> 建立。不填時 LLM 區塊會自動隱藏，其他功能照常。 |
+| `ANTHROPIC_API_KEY` | 選填 | Claude API key，用於「AI 解讀」與「AI 草擬 related work」。到 <https://platform.claude.com/settings/keys> 建立。不填時 LLM 區塊會自動隱藏，其他功能照常。 |
 | `OPENALEX_API_KEY` | 選填 | OpenAlex key；不填也能用（速度較慢）。到 <https://openalex.org/settings/api> 取得。 |
 | `OPENALEX_MAILTO` | 選填 | 你的聯絡信箱，OpenAlex 建議附上。 |
 | `ARXIV_DATA_DIR` | 預設即可 | 資料集位置，預設 `Dataset/arxiv`。 |
-| `DATA_CACHE_DIR` | 預設即可 | 衍生資料位置，預設 `app/data_cache`（`.env.example` 沒列出，需要時自行加入）。 |
-| `DEMO_OFFLINE` | 預設即可 | `1` = 不連網，OpenAlex 與 LLM 只讀本機快取（簡報、錄影時用）。預設 `0`。 |
+| `DATA_CACHE_DIR` | 預設即可 | 衍生資料位置，預設 `app/data_cache`。 |
+| `LLM_MODEL` | 預設即可 | Claude 模型，預設 `claude-opus-5-5`。換模型後 LLM 快取不會命中（快取鍵含模型名稱）。 |
+| `DEMO_OFFLINE` | 預設即可 | `1` = 不連網，OpenAlex 與 LLM 只讀本機快取（簡報、錄影時用，見 [Demo 模式](#demo-模式demo_offline1)）。預設 `0`。 |
 
 `.env` 已被 `.gitignore` 排除，**不要把 key 提交到 git**。
 
@@ -210,6 +211,20 @@ curl http://localhost:8000/api/health
 
 **讓這個終端機保持開著**，前端要連它。
 
+### Demo 模式（`DEMO_OFFLINE=1`）
+
+簡報或錄影時，用離線模式啟動：AI 功能只讀本機快取（`app/data_cache/llm_cache.sqlite`），不連網、不花錢，也不會因為限流卡住。快取沒有的請求會顯示「AI 解讀目前無法使用（離線模式且沒有快取）」，其他功能照常。
+
+```powershell
+$env:DEMO_OFFLINE = "1"
+python -m uvicorn app.backend.main:app --host 127.0.0.1 --port 8000
+# 另一個視窗：確認 offline=True，並暖機（載入資料、預先算好熱門類別的時間軸，只發 GET）
+Invoke-RestMethod http://127.0.0.1:8000/api/health
+python -m app.backend.warmup --base http://127.0.0.1:8000
+```
+
+完整步驟（啟動、暖機、10 分鐘點擊路徑、出狀況時怎麼辦、怎麼重建快取）見 [docs/demo-runbook.md](docs/demo-runbook.md)。
+
 ---
 
 ## 8. 啟動前端
@@ -261,10 +276,10 @@ python -m app.backend.scripts.prepare_data Dataset/arxiv_small app/data_cache_sm
 然後執行：
 
 ```bash
-python -m pytest app/backend/tests -q
+python -m pytest app/backend -q
 ```
 
-預期結果：`173 passed, 1 skipped`（skip 的那個是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
+預期結果：`242 passed, 1 skipped`（12/13）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
 
 > 沒有建小型資料時，大部分測試會被自動 skip，不算失敗。
 
@@ -281,18 +296,27 @@ npx playwright install chromium
 
 ```bash
 npx playwright test
-# 預期：3 passed
+# 預期：5 passed
 ```
 
-**真實後端版**（會自己在 port 5198 開 Vite，走完「cs.CL → 2013 → 縱向查詢 → AI 解讀」整個流程，單一測試上限 300 秒）。執行前需要：
+**真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。兩個測試把 12/15 demo 會點的路徑全部點過一次：
+- 主路徑：cs.CL 的轉變卡 → word2vec 縱向查詢 → AI 解讀關係 → related-work 草稿。
+- 「demo 快取」：試試看 chip、更多年份、建議卡片、*Attention Is All You Need* 種子。
 
-- 已完成第 6 節的全量 `prepare_data`，並照第 7 節在終端機 A 啟動後端（port 8000）。
-- `.env` 填了 `ANTHROPIC_API_KEY` 且 `DEMO_OFFLINE=0`：測試會點「AI 解讀」，**會呼叫 Claude API、產生少量費用**（同樣的輸入會走本機快取，不重複計費）。
-- 建議先抓好 `cs.CL` 的 OpenAlex 資料（第 6 節選用步驟）。
+用法：
+- 以 `DEMO_OFFLINE=0` 跑：沒有快取的 AI 請求會**呼叫 Claude API、產生費用**，結果寫進本機快取。同樣的輸入之後都走快取，不重複計費。
+- 以 `DEMO_OFFLINE=1` 再跑一次：確認全部命中快取，而且 `app/data_cache/llm_usage.jsonl` 沒有新增行。
+
+執行前需要：
+- 完成第 6 節的全量 `prepare_data`，並把 OpenAlex 資料抓完。
+- 啟動後端。不在 8000 時，用 `API_TARGET` 指向它。
 
 ```bash
 npx playwright test -c playwright.real.config.js
+# 後端在別的埠：API_TARGET=http://127.0.0.1:8010 npx playwright test -c playwright.real.config.js
 ```
+
+步驟細節見 [docs/demo-runbook.md](docs/demo-runbook.md) 附錄。
 
 > 這兩種 E2E 測試都會覆寫 `e2e/screenshots/`、`e2e-real/screenshots/` 裡的截圖。不想提交這些變動的話，跑完用 `git checkout -- app/frontend/e2e/screenshots app/frontend/e2e-real/screenshots` 還原。
 
@@ -326,7 +350,8 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 | Playwright 出現 `Port 5199 is already in use`（或 5198） | 之前的 Vite 還沒關（設定用 `--strictPort`，不會自動換 port）。關掉那個終端機或程序後再跑。 |
 | 前端畫面出現「無法連線」或 API 錯誤 | 確認後端正在跑，且第 7 節的 health 檢查有回應。 |
 | 後端第一次請求時被系統砍掉、或電腦變很慢 | 記憶體不足。後端實測約佔 4 GB，請確保至少 6 GB 可用 RAM；關掉其他大型程式。 |
-| 「AI 解讀」按鈕沒有出現 | 沒填 `ANTHROPIC_API_KEY`，或 `DEMO_OFFLINE=1` 且快取裡沒有這筆。屬於正常的降級行為。 |
+| 顯示「AI 解讀目前無法使用」 | 沒填 `ANTHROPIC_API_KEY`，或 `DEMO_OFFLINE=1` 且快取裡沒有這筆。屬於正常的降級行為。 |
+| 顯示「暫時失敗，請重試」 | Claude API 限流、連線失敗或逾時（單次 45 秒、自動重試 1 次）。按「重試」即可，功能不會被隱藏。 |
 | 沒有引用徽章 | 沒有抓該類別的 OpenAlex 資料，見第 6 節選用步驟。 |
 | pytest 出現 `PermissionError: [WinError 5] ... pytest-of-<使用者>` | 系統暫存資料夾裡的舊 pytest 資料夾權限壞了。刪掉 `%TEMP%\pytest-of-<使用者>`，或改用 `python -m pytest app/backend/tests -q --basetemp=.pytest_tmp`。 |
 | `npm run dev:mock` 在 Windows 失敗 | 請確認已拉到最新版（舊版用 `VITE_USE_MOCK=1` 語法，Windows 不支援；現在改用 `--mode mock`）。 |
@@ -348,6 +373,7 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 │   │   ├── openalex/       # OpenAlex 爬蟲與快取
 │   │   ├── llm/            # Claude API 與快取
 │   │   ├── scripts/        # prepare_data、make_subset
+│   │   ├── warmup.py       # demo 前暖機（python -m app.backend.warmup）
 │   │   └── tests/          # pytest
 │   ├── frontend/           # Vue 3 + Vite 前端（含 mock 與 Playwright 測試）
 │   └── data_cache/         # 衍生資料（自動產生，不進 git）

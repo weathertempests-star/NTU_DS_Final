@@ -21,7 +21,14 @@ export const api = {
   vertical: (seed_row, scope, scope_value) =>
     req('POST', '/vertical', { seed_row, scope, scope_value, k: 10, candidates: 30 }),
   relations: (seed_row, rows) => req('POST', '/llm/relations', { seed_row, rows }),
-  shift: (entity_id, year, prev_rows, rows) => req('POST', '/llm/shift', { entity_id, year, prev_rows, rows }),
+  // terms：/timeline 回傳的 shift.terms（{down, up}），只當提示詞；可為 null
+  shift: (entity_id, year, prev_rows, rows, terms = null) => req('POST', '/llm/shift', { entity_id, year, prev_rows, rows, terms }),
   parseQuery: (text) => req('POST', '/llm/parse-query', { text }),
   relatedWork: (seed_row, rows) => req('POST', '/llm/related-work', { seed_row, rows }),
+  // 兩段時間比較（batch2 契約 C1）
+  compare: (id, a, b) =>
+    req('GET', '/timeline/compare?' + qs({ entity_type: 'category', entity_id: id, a_from: a[0], a_to: a[1], b_from: b[0], b_to: b[1] })),
+  // OpenAlex（batch2 契約 C3）
+  coverage: (labels) => req('GET', '/openalex/coverage?' + qs({ labels: labels.join(',') })),
+  enrich: (rows, seed_row = null) => req('POST', '/openalex/enrich', { rows, seed_row }),
 }

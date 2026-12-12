@@ -145,5 +145,81 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
 - `GET /api/timeline/representatives`：多 `rank_by`、`year`、`year_count`；每筆結果多 `semantic_rank`（依相似度的原始名次）。
 - `importance`：`{cited_by_count, percentile, openalex_percentile, source}`。`percentile` 是自算值：同 v1 年份 × `first_label` 群組內 `cited_by_count` 的百分位（同分取中位名次），群組少於 30 篇時為 null。
 - LLM 端點：請求可選 `lang`；`/llm/shift` 可選 `prev_year`；所有回應帶 `model`、`source`（`live`／`cache`）。
-- LLM 錯誤碼：`503 llm_unavailable`（無 key、離線且快取未命中）、`502 llm_refused`、`502 llm_truncated`、`429 llm_rate_limited`。
+- LLM 錯誤碼（以 `app/backend/api/llm.py` 為準）：
+  - `503 llm_unavailable`：無 key、key 無效、或離線且快取未命中。前端視為「這個功能在本次工作階段不可用」。
+  - `503 llm_rate_limited`（上游 429）、`503 llm_connection`（連線失敗或逾時）：暫時性錯誤，前端顯示「暫時失敗，請重試」並保留按鈕。
+  - `502 llm_refused`、`502 llm_truncated`、`502 llm_invalid_output`、`502 llm_api_error`：本次產生失敗，前端同樣提供重試。
+  - 前端只看 `detail === "llm_unavailable"` 決定是否隱藏功能，不看狀態碼（503 不一定代表離線）。
+  - 逾時：單次請求 45 秒、SDK 自動重試 1 次（`app/backend/llm/service.py` 的 `API_TIMEOUT_S`、`API_MAX_RETRIES`）。
 - 離線重播：快取鍵含完整請求內容。同一組 `rows` 才會命中；換子集視為新請求。
+
+## batch2 增補（2026-12-11，契約 C1–C3 的實作結果）
+
+原始契約見 `docs/dispatch/batch2/README.md` §3。以下以實作後的行為為準，括號內是與原契約不同或多出的地方。各工作包的回報在 `docs/dispatch/batch2/`。
+
+### C1 時間軸（`services/timeline.py`、`services/terms.py`、`api/timeline.py`）
+
+- `GET /timeline`：舊欄位不變。
+  - `years[].shift` 多 `level`（`major`／`moderate`／`stable`）與 `terms: {"down": [...], "up": [...]}`（每邊 0–3 個）。`shift` 為 null 時沒有 level。
+  - 頂層多 `eras: [{"from","to","count","label","vs_prev"}]`。（`count` 是多出的欄位；只有一個時期時 `label = []`。）
+- `level`：`major` = ratio ≥ 3 且 p ≤ 0.01；`moderate` = ratio ≥ 1.5 且 p ≤ 0.05；其他為 `stable`。
+- **詞的計算：**
+  - 標題去 LaTeX、轉小寫，取單字與雙字詞。（雙字詞只在同一片語內取，標點是邊界；`X-based` 視為 `X`。）
+  - 濾掉停用詞、含數字的詞、長度 ≤ 2 的詞。（另有 `GENERIC_UNIGRAMS` 103 個：這些詞不單獨入選，但保留在雙字詞裡。）
+  - 每篇標題同一個詞只算一次。z 分數用 log-odds 加 informative Dirichlet prior，α₀ = 10。兩邊合計 < 8 次的詞不選。（另加 |z| ≥ 1.96 的門檻 `Z_MIN`。）
+- **選詞規則：**
+  - (a) 不同時回傳單字和包含它的雙字詞。（較嚴：共用單字的兩個詞只留一個，單複數視為同一個詞。）
+  - (b) 兩個入選單字合成同一邊 z > 0 的雙字詞時改回傳雙字詞。（有篇數時，另要求雙字詞篇數 ≥ `MERGE_SHARE` 0.5 × 較少那個單字的篇數。）
+  - (c) 結果固定。(d) 不含數字。
+- **`eras`：**
+  - 候選分界 = major 且資料完整的年份，依 ratio 取前 3 個。會讓任一時期 < 2 年的分界丟掉，保留較早的那個。
+  - `label` 取 2 個詞；`vs_prev` 每邊 ≤ 2 個詞。
+- `GET /timeline/compare?entity_type=&entity_id=&a_from=&a_to=&b_from=&b_to=` → `{"a": {"from","to","count"}, "b": {...}, "terms": {"down","up"}}`，每邊 ≤ 5 個詞。
+  - `a_to ≥ b_from`、某段 < 20 篇（或 from > to）→ 400；未知類別 → 404；缺參數 → 422。
+- **快取：**
+  - 詞的結果存在 `<cache>/timeline/terms_<type>_<id>_<hash>.json`，鍵含資料簽章、參數、停用詞雜湊與 `TERMS_VERSION = 1`。
+  - 排列檢定的 `CACHE_VERSION` 沒有改。
+  - cs.LG 第一次計算 4.9 秒。
+
+### C2 LLM（`llm/tasks.py`、`api/llm.py`）
+
+- **版本號：** `SHIFT_PROMPT_VERSION = "v2"`、`RW_PROMPT_VERSION = "v2"`；`RELATIONS_PROMPT_VERSION`、`PARSE_PROMPT_VERSION` 維持 `"v1"`，快取鍵與改版前逐字相同。（共用的 `PROMPT_VERSION` 已移除。）
+- **`POST /llm/shift` 請求：** 多可選欄位 `terms: {"down": [str], "up": [str]} | null`（每邊 ≤ 5 個、每個 ≤ 60 字元，超過或型別錯誤回 422）。
+  - 處理：`<>[]{}` 換成空白、去重。兩邊都空時視同 null，與 null 共用快取鍵。
+  - terms 正規化後放進快取鍵，所以離線重播時送出的 terms 必須完全相同。
+- **`POST /llm/shift` 回應：** `{"headline", "before": [{"point","cites"}], "after", "continuing", "cited_rows", "summary", "prev_year", "year", "model", "source"}`。
+  - cites 依 before → after → continuing 中第一次出現的順序重新編號為 1..m。
+  - `summary` 由程式組出，不經過模型。
+- **驗證：** 不合格時回饋重試一次。
+  - headline ≤ 30 字；before、after 各 1–3 點；continuing 0–1 點；每點 ≤ 40 字且至少一個合法引用；before 只能引前一年、after 只能引當年。
+  - 第二次仍不合格：headline 太長就截斷並加「…」，空白算失敗；不合格的點整點丟掉；before 或 after 變成空的 → 502 `llm_invalid_output`，不寫快取。
+  - 「字」：中日韓字元一字算 1，英文或數字詞一個詞算 1。（每點的引用數沒有上限。）
+- **`POST /llm/related-work`：** 回應多 `groups: [{"name", "cites"}]`，cites 與 `references[].n` 同一套編號，由小到大排序。
+  - 規則：2–4 組，每篇最多出現在一組，名稱 ≤ 20 字。
+  - 不合格時重試一次，重試會連段落一起重寫。（清理後不足 2 組，或模型沒有給 `groups` 欄位時，回 `[]`。）
+
+### C3 OpenAlex（`openalex/store.py`、`openalex/live.py`、`api/openalex.py`）
+
+- **`GET /openalex/coverage?labels=cs.CL,cs.CV`** → `{"labels": {"cs.CL": {"total","fetched","ok","coverage"}}}`。
+  - fetched = ok + not_found；類別用 any-label。未知類別略過，結果最多 30 秒更新一次。
+  - （重複的類別只算一次；`labels` 為空時回 `{"labels": {}}`；超過 200 個回 422。）
+- **`POST /openalex/enrich`**，body `{"rows": [int], "seed_row": int | null}`（rows 1–60 筆）→ `{"importance", "evidence", "fetched", "offline"}`。
+  - **查詢：** 只查沒有紀錄或 status = error 的 row，種子先查。沿用爬蟲的 `fetch_one`、`parse_work` 與花費檢查。
+  - **速率與逾時：** （每秒 4 次，契約上限 5 次；網路階段逾時 12 秒，契約上限 15 秒。）
+  - **寫入：** 只寫 ok／not_found，不覆蓋既有的 ok／not_found；busy timeout 10 秒。
+  - **`fetched`：** （這次實際寫入的筆數。）
+  - **停用：** 花費 > 0 時停止，並在這個行程內停用。（缺費用標頭的回應在整個行程累計超過 3 次也停用。）
+  - **`offline: true`：** （涵蓋 `DEMO_OFFLINE=1`、已停用、沒有網路後的 60 秒冷卻期三種情況。）
+  - **錯誤：** rows 超出範圍回 404（seed_row 超出範圍也回 404）；rows 為空或超過 60 筆回 422；`seed_row` 為 null 時 `evidence` 為 null。
+  - （前端會把種子放進 rows 以更新種子的標章，後端接受。）
+- **百分位保護：** 同時滿足兩項才計算 percentile：「v1 年 × first_label」群組的覆蓋率 ≥ 0.9（`COVERAGE_MIN`），以及母體 ≥ 30。
+  - 覆蓋率 = 群組中 ok 或 not_found 的筆數 ÷ 資料集中該群組的總筆數。not_found 不算進母體。
+  - `importance` 多 `group_coverage`（0–1 或 null），**只出現在 `source = "openalex"` 的紀錄**；`source = "none"` 維持原本 4 個鍵。前端讀取時用 `imp.group_coverage ?? null`。
+  - 讀取連線的 busy timeout 是 10 秒。已有快照時，改在背景執行緒重建。
+
+### 前端與測試
+
+- 新的 `data-testid`：`era-strip`、`shift-explain`、`shift-explainer`、`ai-headline`、`ai-before`、`ai-after`、`compare`、`compare-result`、`lineage`、`draft-groups`、`coverage-chip`。
+  - 另有：`year-count`、`shift-line`、`compare-go`、`query-line`、`query-tech`、`query-filter`、`enrich-note`、`lineage-node`、`lineage-<relation>`。
+  - `ai-summary`、`query-inspector` 保留。
+- `vite.config.js` 的代理目標可用 `API_TARGET` 改；兩份 playwright 設定的 webServer 指令都加了 `--bypass-lock`。
