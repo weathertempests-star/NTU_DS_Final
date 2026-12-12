@@ -44,7 +44,7 @@
 | Part II A／B benchmark | ✅ 完成（1,000 題：A recall 1.0000／43.3 ms；B recall 0.3250／1.97 ms；見 [02](02-benchmark-a-b.md)） |
 | Part II C 方法 | ✅ 完成（`FilterRouter`：recall 1.0000／1.22 ms；見 [03](03-method-c.md)） |
 | OpenAlex 整合 | 🟡 cs.CL 38,147 篇已抓完。全量 2.1M 篇背景抓取中，費用 0，預計 12/12 晚上完成；12/11 17:42 時 cs.CV 59%、cs.LG 18%、stat.ML 12%。新增覆蓋率端點、即時補抓、百分位保護；見 [05](05-openalex.md) |
-| FastAPI + Vue 原型 | 🟡 類別時間軸 → 代表作 → 縱向查詢 → LLM 判讀已對真實資料跑通。batch2（12/11）加上：篇數標示、轉向程度三級＋說明卡、轉變詞與時期條、AI 轉變卡、白話搜尋條件、兩段比較、縱向脈絡圖、related-work 分組大綱。見 [04](04-application-d.md)。作者時間軸未做 |
+| FastAPI + Vue 原型 | 🟡 類別時間軸 → 代表作 → 縱向查詢 → LLM 判讀已對真實資料跑通。batch2（12/11）加上：篇數標示、轉向程度三級＋說明卡、轉變詞與時期條、AI 轉變卡、白話搜尋條件、兩段比較、縱向脈絡圖、related-work 分組大綱。見 [04](04-application-d.md)。**作者時間軸（同名作者）未實作，不在 12/15 demo 與影片範圍**（[08](08-findings-limitations.md) L16）。demo 操作見 [runbook](../docs/demo-runbook.md) |
 | 轉向指標評估（D1） | ✅ 建議 12/28 仍用倍數，扣雜訊差距只當補充；見 [07](07-metrics-evaluation.md)、[評估報告](../reports/2026-12-11-shift-metric-evaluation.md) |
 | 簡報（12/15）、報告與影片（12/28） | ⬜ 未開始；12/15 前要在抓取完成後重建 demo 快取，見 [10](10-deliverables.md) |
 

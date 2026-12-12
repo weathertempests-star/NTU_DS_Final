@@ -145,7 +145,12 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
 - `GET /api/timeline/representatives`：多 `rank_by`、`year`、`year_count`；每筆結果多 `semantic_rank`（依相似度的原始名次）。
 - `importance`：`{cited_by_count, percentile, openalex_percentile, source}`。`percentile` 是自算值：同 v1 年份 × `first_label` 群組內 `cited_by_count` 的百分位（同分取中位名次），群組少於 30 篇時為 null。
 - LLM 端點：請求可選 `lang`；`/llm/shift` 可選 `prev_year`；所有回應帶 `model`、`source`（`live`／`cache`）。
-- LLM 錯誤碼：`503 llm_unavailable`（無 key、離線且快取未命中）、`502 llm_refused`、`502 llm_truncated`、`429 llm_rate_limited`。
+- LLM 錯誤碼（以 `app/backend/api/llm.py` 為準）：
+  - `503 llm_unavailable`：無 key、key 無效、或離線且快取未命中。前端視為「這個功能在本次工作階段不可用」。
+  - `503 llm_rate_limited`（上游 429）、`503 llm_connection`（連線失敗或逾時）：暫時性錯誤，前端顯示「暫時失敗，請重試」並保留按鈕。
+  - `502 llm_refused`、`502 llm_truncated`、`502 llm_invalid_output`、`502 llm_api_error`：本次產生失敗，前端同樣提供重試。
+  - 前端只看 `detail === "llm_unavailable"` 決定是否隱藏功能，不看狀態碼（503 不一定代表離線）。
+  - 逾時：單次請求 45 秒、SDK 自動重試 1 次（`app/backend/llm/service.py` 的 `API_TIMEOUT_S`、`API_MAX_RETRIES`）。
 - 離線重播：快取鍵含完整請求內容。同一組 `rows` 才會命中；換子集視為新請求。
 
 ## batch2 增補（2026-12-11，契約 C1–C3 的實作結果）

@@ -9,6 +9,7 @@ import ImportanceBadge from '../components/ImportanceBadge.vue'
 import TimeAxis from '../components/TimeAxis.vue'
 import CiteText from '../components/CiteText.vue'
 import LineageMap from '../components/LineageMap.vue'
+import { llmState, AI } from '../lib/llm.js'
 
 const props = defineProps({ row: String })
 const route = useRoute()
@@ -21,7 +22,7 @@ const scope = ref('all') // 'all' 或某個類別代碼
 const onlyEvidence = ref(false)
 const relOn = ref(false)
 const rel = ref({}) // row -> { relation, reason }
-const relState = ref('idle') // idle | loading | done | unavailable | error
+const relState = ref('idle') // idle | loading | done | unavailable（離線且沒有快取）| error（暫時失敗，可重試）
 const relMeta = ref(null)
 const picked = ref([])
 const draft = ref(null)
@@ -115,7 +116,7 @@ async function toggleRel() {
     const r = await api.relations(data.value.seed.row, allResults.value.map((x) => x.row))
     rel.value = Object.fromEntries(r.results.map((x) => [x.row, x]))
     relMeta.value = r; relState.value = 'done'
-  } catch (e) { relState.value = e.status === 503 ? 'unavailable' : 'error'; relOn.value = false }
+  } catch (e) { relState.value = llmState(e); relOn.value = false }
 }
 function reseed(r) {
   const t = [...trail.value, props.row].slice(-6).join(',')
@@ -136,7 +137,7 @@ function pickFromMap(row) {
 async function makeDraft() {
   drawer.value = true; draftState.value = 'loading'; draft.value = null; copied.value = false
   try { draft.value = await api.relatedWork(data.value.seed.row, picked.value); draftState.value = 'done' }
-  catch (e) { draftState.value = e.status === 503 ? 'unavailable' : 'error' }
+  catch (e) { draftState.value = llmState(e) }
 }
 async function copyDraft() {
   const text = draft.value.paragraph + '\n\n' + draft.value.references.map((r) => `[${r.n}] ${r.citation}`).join('\n')
@@ -201,14 +202,15 @@ onMounted(() => load())
         <label class="check"><input type="checkbox" v-model="onlyEvidence" data-testid="only-evidence" /> 只看有引用證據的</label>
         <button class="btn" :class="relOn ? 'ai' : 'ghost'" type="button" :aria-pressed="relOn" :disabled="relState === 'loading' || relState === 'unavailable'" @click="toggleRel" data-testid="order-llm">
           <svg width="13" height="13" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M7 0l1.6 4.4L13 6l-4.4 1.6L7 12 5.4 7.6 1 6l4.4-1.6z"/></svg>
-          <span v-if="relState === 'loading'">Claude 正在判讀 {{ allResults.length }} 篇<span class="dots"></span></span>
-          <span v-else-if="relOn">已依 AI 判讀的關係排序</span>
-          <span v-else>用 AI 判讀每篇與種子的關係</span>
+          <span v-if="relState === 'loading'">AI 解讀中（{{ allResults.length }} 篇）<span class="dots"></span></span>
+          <span v-else-if="relOn">已依 AI 解讀的關係排序</span>
+          <span v-else-if="relState === 'error'">重試 AI 解讀關係</span>
+          <span v-else>AI 解讀關係</span>
         </button>
       </div>
     </section>
-    <div v-if="relState === 'unavailable'" class="mute small" data-testid="rel-off">AI 判讀目前無法使用（離線模式且沒有快取）。向量搜尋與引用證據不受影響。</div>
-    <div v-if="relState === 'error'" class="mute small">AI 判讀失敗，請再試一次。</div>
+    <div v-if="relState === 'unavailable'" class="mute small" data-testid="rel-off">AI 解讀目前無法使用（離線模式且沒有快取）。向量搜尋與引用證據不受影響。</div>
+    <div v-if="relState === 'error'" class="mute small" data-testid="rel-retry">{{ AI.retry }}（再按一次「AI 解讀關係」）。</div>
     <div v-if="relOn && relState === 'done'" class="row legend" data-testid="rel-legend">
       <span v-for="(v, k) in REL" :key="k" class="row" style="gap:6px" :title="v.hint"><span class="reltag" :style="{ background: v.color }">{{ v.label }}</span><span class="mute small num">{{ relCounts[k] ?? 0 }}</span></span>
       <span class="mute small">・AI 生成，請核對原文・{{ relMeta?.model }}</span>
@@ -265,7 +267,7 @@ onMounted(() => load())
     <div v-if="picked.length && !drawer" class="tray" data-testid="tray">
       <span>已選 <b class="num">{{ picked.length }}</b> 篇</span>
       <button class="btn quiet sm" type="button" @click="picked = []">清除</button>
-      <button class="btn" type="button" @click="makeDraft" data-testid="draft-go">產生 related work 草稿</button>
+      <button class="btn" type="button" @click="makeDraft" data-testid="draft-go">AI 草擬 related work</button>
     </div>
   </transition>
   <transition name="fade"><div v-if="drawer" class="drawer-back" @click="drawer = false"></div></transition>
@@ -280,8 +282,8 @@ onMounted(() => load())
           <div class="mute">Claude 正在根據 {{ picked.length }} 篇摘要撰寫<span class="dots"></span></div>
           <div v-for="i in 6" :key="i" class="sk" :style="{ height: '14px', width: i === 6 ? '60%' : '100%' }"></div>
         </div>
-        <div v-else-if="draftState === 'unavailable'" class="state"><b>AI 服務目前無法使用</b>離線模式下只能重播已經產生過的草稿。</div>
-        <div v-else-if="draftState === 'error'" class="state"><b>產生失敗</b><button class="btn" style="margin-top:8px" @click="makeDraft">再試一次</button></div>
+        <div v-else-if="draftState === 'unavailable'" class="state"><b>AI 草擬目前無法使用</b>離線模式下只能重播已經產生過的草稿。</div>
+        <div v-else-if="draftState === 'error'" class="state" data-testid="draft-retry"><b>{{ AI.retry }}</b><button class="btn" style="margin-top:8px" @click="makeDraft">重試</button></div>
         <div v-else-if="draft" data-testid="draft" class="stack">
           <div v-if="draftGroups.length" class="groups" data-testid="draft-groups">
             <div class="eyebrow" style="margin-bottom:6px">分組大綱</div>

@@ -255,6 +255,21 @@ def test_api_errors_mapped(tmp_path, small_store, cl_rows, exc, status, detail):
     assert "error" in rec
 
 
+def test_timeout_and_retries_are_bounded():
+    """demo 現場的最壞等待要有上限：單次逾時不超過 60 秒、SDK 重試不超過 1 次（一次請求最壞 2 × 逾時）。"""
+    from app.backend.llm import service as svc
+    assert svc.API_TIMEOUT_S <= 60 and svc.API_MAX_RETRIES <= 1
+    assert svc.API_TIMEOUT_S * (1 + svc.API_MAX_RETRIES) <= 120
+
+
+def test_timeout_maps_to_transient_connection_error(tmp_path, small_store, cl_rows):
+    """SDK 逾時（APITimeoutError 是 APIConnectionError 的子類別）回 503 llm_connection，不是 llm_unavailable。"""
+    fake = FakeClient(anthropic.APITimeoutError(request=_http_req()))
+    api = make_app(small_store, make_service(tmp_path, fake))
+    r = api.post("/api/llm/relations", json={"seed_row": cl_rows[0], "rows": cl_rows[1:3]})
+    assert r.status_code == 503 and r.json()["detail"] == "llm_connection"
+
+
 # ---------------------------------------------------------------------------
 # 沒有 key／離線
 # ---------------------------------------------------------------------------

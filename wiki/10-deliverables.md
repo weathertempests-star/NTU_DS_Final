@@ -16,17 +16,19 @@
 | Part D 原型 batch2（篇數標示、轉向程度三級＋說明卡、轉變詞與時期、AI 轉變卡、白話搜尋條件、兩段比較、脈絡圖、分組大綱、覆蓋率標籤、即時補抓） | ✅ 實作並整合。pytest 237 passed、1 skipped；mock e2e 3 passed；real e2e 在 live 與 `DEMO_OFFLINE=1` 下都通過。截圖在 `app/frontend/e2e-real/screenshots/`。review 與修正階段進行中 |
 | D1 指標評估 | ✅ [reports/2026-12-11-shift-metric-evaluation.md](../reports/2026-12-11-shift-metric-evaluation.md)：建議 12/28 仍用倍數 A，B 當補充 |
 | OpenAlex 全量抓取（D3） | 🟡 背景執行中。cs.CL 100%、cs.CV 59%、cs.LG 18%、stat.ML 12%（12/11 17:42）；預計 12/12 晚上全部抓完，見 [05](05-openalex.md) |
-| demo 的 LLM 快取 | 🟡 12/11 已重建，但抓取進度會讓 cs.CL 2020、2013 的轉變卡失效，要再重建一次（見下） |
+| demo 的 LLM 快取 | ✅ 抓取完成後 12/12 重建；12/13 擴充到試試看 chip、cs.CL 2014–2018／2022、cs.CV 2015／2021、建議卡片年份、Attention 種子，並在 `DEMO_OFFLINE=1` 下驗證全部命中。操作見 [demo runbook](../docs/demo-runbook.md) |
 | 簡報 PDF | ⬜ |
 
 ### 12/15 前必做
 
-- [ ] **抓取跑完後（約 12/12 晚上）重建一次 demo 快取。**
+- [x] **抓取跑完後（約 12/12 晚上）重建一次 demo 快取。**（12/12 完成，12/13 擴充）
   1. 在 repo 根目錄用 `DEMO_OFFLINE=0` 啟動後端，再到 `app/frontend` 跑 `npx playwright test -c playwright.real.config.js`。後端不在 8000 時，加 `API_TARGET=http://127.0.0.1:<埠>`。
   2. 改用 `DEMO_OFFLINE=1` 重啟，再跑一次。`app/data_cache/llm_usage.jsonl` 不應新增任何行。
   3. 費用約 0.15–0.2 美元。
 - [ ] 重建之後不要再改停用詞或 `TERMS_VERSION`：shift 的快取鍵含 terms，terms 一變，離線 demo 就查不到快取。
 - [ ] 簡報當下不要讓爬蟲還在寫入，否則百分位可能在中途改變，代表論文跟著換掉。
+- [ ] 簡報前照 [docs/demo-runbook.md](../docs/demo-runbook.md) 以 `DEMO_OFFLINE=1` 啟動並執行暖機（`python -m app.backend.warmup`）。
+- [ ] 簡報不提作者時間軸（未實作，[08](08-findings-limitations.md) L16）。
 - [ ] 重啟 8000 埠上的舊後端：使用者自己開的 dev server（5173）透過它看到的是舊介面，沒有時期條，也沒有 `/timeline/compare`。
 
 ## 簡報（16 分）— 12/15
@@ -67,6 +69,6 @@ Part II 部分需包含：
 ## 影片（8 分）— 12/28
 
 - [ ] 10 分鐘 mp4，內容聚焦 D
-- [ ] 實際操作畫面：選實體 → 時間軸 → 代表作 → 縱向查詢 → 查詢檢視器
-- [ ] 說明 OpenAlex 的角色（同名作者、重要程度）
+- [ ] 實際操作畫面：選類別 → 時間軸 → 代表作 → 縱向查詢 → 查詢檢視器（只有類別時間軸，沒有作者時間軸）
+- [ ] 說明 OpenAlex 的角色（引用證據、重要程度）。作者時間軸／同名作者**未實作，不放進影片**（[08](08-findings-limitations.md) L16）
 - [ ] 顯示實測查詢時間

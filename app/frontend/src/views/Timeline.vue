@@ -11,6 +11,7 @@ import { isDark, cssVar } from '../lib/theme.js'
 import { nameOf } from '../lib/categories.js'
 import { num, compact, authorsShort, arxivUrl } from '../lib/format.js'
 import { journey, remember } from '../lib/journey.js'
+import { llmState, AI } from '../lib/llm.js'
 import QueryInspector from '../components/QueryInspector.vue'
 import ImportanceBadge from '../components/ImportanceBadge.vue'
 import ShiftCard from '../components/ShiftCard.vue'
@@ -30,7 +31,7 @@ const prevReps = ref(null)
 const repsState = ref('idle') // idle | loading | error
 const tab = ref('cur') // cur | prev
 const ai = ref(null)
-const aiState = ref('idle') // idle | loading | done | unavailable | error
+const aiState = ref('idle') // idle | loading | done | unavailable（離線且沒有快取）| error（暫時失敗，可重試）
 const hot = ref(null)
 const chart = ref(null)
 const yearStrip = ref(null)
@@ -198,7 +199,7 @@ async function explain() {
     const r = await api.shift(props.id, y, (prevReps.value?.results ?? []).map((p) => p.row), reps.value.results.map((p) => p.row), cur.value?.shift?.terms ?? null)
     if (year.value !== y) return
     ai.value = r; aiState.value = 'done'
-  } catch (e) { if (year.value === y) aiState.value = e.status === 503 ? 'unavailable' : 'error' }
+  } catch (e) { if (year.value === y) aiState.value = llmState(e) }
 }
 // 點引用標記：切到該論文所在的年份分頁並捲過去
 const flash = ref(null)
@@ -382,7 +383,7 @@ onMounted(load)
                 <div class="paper-foot">
                   <ImportanceBadge :importance="p.importance" />
                   <span class="simbar" title="與該年所有論文語意重心的相似度"><i><b :style="{ width: Math.round(Math.max(0, Math.min(1, p.similarity)) * 100) + '%' }"></b></i>代表性 {{ p.similarity.toFixed(2) }}</span>
-                  <span v-if="citeIndex[p.row]" class="chip accent">AI 說明引用 [{{ citeIndex[p.row] }}]</span>
+                  <span v-if="citeIndex[p.row]" class="chip accent">AI 解讀引用 [{{ citeIndex[p.row] }}]</span>
                   <span style="margin-left:auto;display:inline-flex;align-items:center;gap:10px;white-space:nowrap"><a :href="arxivUrl(p.arxiv_id)" target="_blank" rel="noopener" class="small">arXiv ↗</a>
                     <router-link :to="`/vertical/${p.row}`" class="btn ghost sm">追前後脈絡 →</router-link></span>
                 </div>
@@ -397,11 +398,11 @@ onMounted(load)
       <aside class="ai-panel sticky" data-testid="ai-panel">
         <div class="ai-head">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M7 0l1.6 4.4L13 6l-4.4 1.6L7 12 5.4 7.6 1 6l4.4-1.6z"/></svg>
-          AI 說明：{{ year - 1 }} → {{ year }}
+          AI 解讀：{{ year - 1 }} → {{ year }}
         </div>
         <template v-if="aiState === 'idle'">
           <p class="mute">讓 Claude 閱讀這兩年代表論文的摘要，整理研究重心從什麼轉到什麼。每點都標出依據的論文。</p>
-          <button class="btn" type="button" :disabled="!reps || !prevReps" @click="explain" data-testid="ai-go">產生說明</button>
+          <button class="btn" type="button" :disabled="!reps || !prevReps" @click="explain" data-testid="ai-go">AI 解讀這次轉變</button>
           <div v-if="reps && !prevReps" class="mute small" style="margin-top:6px">這是第一個年份，沒有前一年可以比較。</div>
         </template>
         <div v-else-if="aiState === 'loading'" class="stack" aria-live="polite">
@@ -409,12 +410,12 @@ onMounted(load)
           <div class="sk" style="height:20px;width:80%"></div>
           <div class="row" style="flex-wrap:nowrap"><div class="sk" style="height:96px;flex:1"></div><div class="sk" style="height:96px;flex:1"></div></div>
         </div>
-        <div v-else-if="aiState === 'unavailable'" class="mute" style="margin-top:8px">AI 服務目前無法使用（離線模式且沒有這一年的快取）。代表論文仍可正常瀏覽。</div>
-        <div v-else-if="aiState === 'error'" style="margin-top:8px"><span class="mute">產生失敗。</span> <button class="btn quiet sm" @click="explain">再試一次</button></div>
+        <div v-else-if="aiState === 'unavailable'" class="mute" style="margin-top:8px" data-testid="ai-off">AI 解讀目前無法使用（離線模式且沒有這一年的快取）。代表論文仍可正常瀏覽。</div>
+        <div v-else-if="aiState === 'error'" style="margin-top:8px" data-testid="ai-retry"><span class="mute">{{ AI.retry }}。</span> <button class="btn quiet sm" @click="explain">重試</button></div>
         <div v-else-if="ai" data-testid="ai-summary">
           <ShiftCard v-if="ai.headline" :data="ai" :active="hot" :titles="titleOf" @hover="hot = $event" @pick="pickCite" />
           <!-- 只接受結構化的轉變卡；舊版後端（v1）只回純文字段落，不再直接顯示，改提示重啟 -->
-          <div v-else class="state" data-testid="ai-outdated"><b>後端版本過舊</b>這個回應沒有轉變卡需要的結構化欄位。請重新啟動後端（<code>uvicorn app.backend.main:app</code>）後再按一次「產生說明」。</div>
+          <div v-else class="state" data-testid="ai-outdated"><b>後端版本過舊</b>這個回應沒有轉變卡需要的結構化欄位。請重新啟動後端（<code>uvicorn app.backend.main:app</code>）後再按一次「AI 解讀這次轉變」。</div>
           <div class="mute small" style="margin-top:10px">點數字可跳到對應的論文。AI 生成，請核對原文。</div>
           <div class="mute small" style="margin-top:4px">{{ ai.model }}・{{ ai.source === 'cache' ? '來自快取' : '即時產生' }}</div>
         </div>

@@ -34,7 +34,7 @@ const reason = (p) => props.rel[p.row]?.reason || ''
     <div class="spread lm-top">
       <div>
         <h3>脈絡圖</h3>
-        <div class="mute small">依 AI 判讀的關係排列，箭頭是方法傳承的方向。點一篇可跳到清單中的位置。</div>
+        <div class="mute small">依 AI 解讀的關係排列，箭頭是方法傳承的方向。點一篇可跳到清單中的位置。</div>
       </div>
       <span v-if="by.lexical_only.length" class="mute small num">另有 {{ by.lexical_only.length }} 篇只是字面相似，未列入</span>
     </div>

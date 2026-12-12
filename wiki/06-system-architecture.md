@@ -48,7 +48,7 @@ app/backend/
 |---|---|---|---|
 | GET | `/api/health` | — | 載入狀態、資料筆數 |
 | GET | `/api/categories` | `q` | 符合的類別代碼與篇數 |
-| GET | `/api/authors/candidates` | `name` | OpenAlex 候選作者（ID、名字、機構、論文數、被引數） |
+| GET | `/api/authors/candidates` | `name` | **未實作**（設計保留）：OpenAlex 候選作者。見 [08](08-findings-limitations.md) L16 |
 | GET | `/api/timeline` | `entity_type`（目前只有 `category`）、`entity_id` | 每年篇數、`shift`（obs、null、ratio、p、`level`、`terms`）、`eras` |
 | GET | `/api/timeline/compare` | `entity_type`、`entity_id`、`a_from`、`a_to`、`b_from`、`b_to` | 兩段的篇數與 ↓／↑ 各 ≤ 5 個詞；區間不合法或某段 < 20 篇回 400 |
 | GET | `/api/timeline/representatives` | 同上 + `year`、`k`（預設 5）、`n_candidates`（預設 20） | 代表作 + 查詢檢視器資料 |

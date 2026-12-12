@@ -32,11 +32,15 @@ export function groupOf(label) {
   return g ? g[1] : '其他'
 }
 // 首頁的建議起點。「含引用證據」標籤由 /openalex/coverage 依實際抓取覆蓋率決定（見 coverageChip）
+// year：卡片直接帶到的年份，hint 要和那一年 /timeline 的轉變詞（shift.terms.up）一致。
+// 不能交給時間軸的預設（倍數最大的完整年份）：stat.ML 的最大倍數是 2021 年（23.98×），
+// 那是跨類別投稿造成的假象（2021 年篇數驟降），不是真正的研究轉向；2017 年的 up 詞是 deep、neural、adversarial。
+// 離線 demo 快取（e2e-real/real.spec.js）也照這些年份預先產生 AI 解讀。
 export const FEATURED = [
-  { label: 'cs.CL', hint: '從 word2vec 到 Transformer 的轉向' },
-  { label: 'cs.CV', hint: '深度學習進入電腦視覺' },
-  { label: 'cs.LG', hint: '機器學習方法的演進' },
-  { label: 'stat.ML', hint: '生成模型與 GAN 的出現' },
+  { label: 'cs.CL', year: 2015, hint: '2015：從統計語言學轉向神經網路與詞向量' },
+  { label: 'cs.CV', year: 2015, hint: '2015：深度學習（CNN）進入電腦視覺' },
+  { label: 'cs.LG', year: 2017, hint: '2017：生成對抗網路與深度學習成為主流' },
+  { label: 'stat.ML', year: 2017, hint: '2017：深度神經網路與對抗式（GAN）方法興起' },
 ]
 // OpenAlex 覆蓋率 → 首頁標籤：≥ 90% 視為「含引用證據」，不足時顯示目前抓到的比例；沒有資料回 null
 export const COVERAGE_READY = 0.9

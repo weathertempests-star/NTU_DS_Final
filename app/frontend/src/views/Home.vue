@@ -4,13 +4,14 @@ import { useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { nameOf, groupOf, FEATURED, coverageChip } from '../lib/categories.js'
 import { num } from '../lib/format.js'
+import { isLlmOff, AI } from '../lib/llm.js'
 
 const router = useRouter()
 const q = ref('')
 const all = ref(null) // 全部類別，載入一次後在前端過濾
 const loadError = ref(false)
 const llmOk = ref(true)
-const nlState = ref('idle') // idle | loading | error | unsupported
+const nlState = ref('idle') // idle | loading | error（暫時失敗，可重試）| unsupported
 const active = ref(0)
 const showAll = ref(false)
 
@@ -59,7 +60,8 @@ async function parse() {
       router.push({ path: `/timeline/category/${r.entity_id}`, query })
     } else nlState.value = 'unsupported'
   } catch (e) {
-    if (e.status === 503) { llmOk.value = false; nlState.value = 'idle' } else nlState.value = 'error'
+    // 只有 llm_unavailable（離線且沒有快取、沒有 key）才隱藏；限流、連線失敗等暫時錯誤保留按鈕讓使用者重試
+    if (isLlmOff(e)) { llmOk.value = false; nlState.value = 'idle' } else nlState.value = 'error'
   }
 }
 </script>
@@ -88,12 +90,13 @@ async function parse() {
           <button class="btn ai" type="button" :disabled="nlState === 'loading'" @click="parse" data-testid="nl-go">
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M7 0l1.6 4.4L13 6l-4.4 1.6L7 12 5.4 7.6 1 6l4.4-1.6z"/></svg>
             <span v-if="nlState === 'loading'">AI 解讀中<span class="dots"></span></span>
-            <span v-else>讓 AI 解讀「{{ q.trim().length > 24 ? q.trim().slice(0, 24) + '…' : q.trim() }}」</span>
+            <span v-else-if="nlState === 'error'">重試</span>
+            <span v-else>AI 解讀「{{ q.trim().length > 24 ? q.trim().slice(0, 24) + '…' : q.trim() }}」</span>
           </button>
-          <span v-if="nlState === 'error'" class="mute">解讀失敗，請再試一次或直接選類別。</span>
+          <span v-if="nlState === 'error'" class="mute" data-testid="nl-retry">{{ AI.retry }}，或直接選類別。</span>
           <span v-if="nlState === 'unsupported'" class="mute">目前只支援以領域為起點，請改選一個類別。</span>
         </div>
-        <div v-if="!llmOk" class="mute" style="padding:10px 12px" data-testid="nl-off">AI 解讀目前無法使用，請直接選擇類別。</div>
+        <div v-if="!llmOk" class="mute" style="padding:10px 12px" data-testid="nl-off">AI 解讀目前無法使用（離線模式且沒有快取），請直接選擇類別。</div>
       </div>
     </div>
     <div class="row small mute" style="margin-top:10px">
@@ -116,7 +119,7 @@ async function parse() {
   <section class="stack">
     <div class="spread"><h2>建議的起點</h2></div>
     <div class="grid4">
-      <router-link v-for="f in featured" :key="f.label" :to="`/timeline/category/${f.label}`" class="card start" :data-testid="`start-${f.label}`">
+      <router-link v-for="f in featured" :key="f.label" :to="{ path: `/timeline/category/${f.label}`, query: f.year ? { year: f.year } : {} }" class="card start" :data-testid="`start-${f.label}`">
         <div class="spread"><b class="start-code">{{ f.label }}</b><span v-if="f.chip" class="chip" :class="f.chip.cls" :title="f.chip.title" data-testid="coverage-chip">{{ f.chip.text }}</span></div>
         <div class="start-name">{{ nameOf(f.label) }}</div>
         <div class="mute">{{ f.hint }}</div>

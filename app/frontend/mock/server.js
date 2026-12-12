@@ -100,6 +100,7 @@ export function handle(method, url, body) {
   }
   if (p === '/llm/parse-query') {
     if (body.text.includes('故障')) return { status: 503, json: { detail: 'llm_unavailable' } }
+    if (body.text.includes('忙碌')) return { status: 503, json: { detail: 'llm_rate_limited' } } // 暫時性錯誤：不可隱藏
     return ok({ entity_type: 'category', entity_id: 'cs.CL', year_from: 2018, year_to: 2022, query_text: body.text })
   }
   if (p === '/llm/related-work') {

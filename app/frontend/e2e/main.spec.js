@@ -84,12 +84,22 @@ test('入口 → 時間軸 → 垂直檢索主流程', async ({ page }) => {
   await shot(page, '04-reseed')
 })
 
-test('LLM 503 時 AI 解讀按鈕優雅隱藏', async ({ page }) => {
+test('LLM 離線（503 llm_unavailable）時 AI 解讀按鈕優雅隱藏', async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('cat-input').fill('故障測試')
   await page.getByTestId('nl-go').click()
   await expect(page.getByTestId('nl-box')).toBeHidden()
   await expect(page.getByTestId('nl-off')).toBeVisible()
+})
+
+test('LLM 限流（503 llm_rate_limited）時顯示暫時失敗並保留重試', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('cat-input').fill('忙碌測試')
+  await page.getByTestId('nl-go').click()
+  await expect(page.getByTestId('nl-retry')).toContainText('暫時失敗，請重試')
+  await expect(page.getByTestId('nl-box')).toBeVisible()
+  await expect(page.getByTestId('nl-off')).toBeHidden()
+  await expect(page.getByTestId('nl-go')).toBeEnabled()
 })
 
 test('候選都沒有被引排名時，搜尋說明寫依相似度排序', async ({ page }) => {
