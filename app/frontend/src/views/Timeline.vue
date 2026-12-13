@@ -39,7 +39,7 @@ const showEx = ref(false)
 const GRID_L = 52, GRID_R = 16 // 圖表左右留白；時期條要用同樣的數字才會對齊
 
 const allYears = computed(() => data.value?.years ?? [])
-// 首頁的 AI 解讀可以帶年份範圍進來，只顯示那一段
+// 首頁的 AI 解析可以帶年份範圍進來，只顯示那一段
 const range = computed(() => {
   const f = Number(route.query.from), t = Number(route.query.to)
   return f && t && f <= t ? [f, t] : null
@@ -57,7 +57,7 @@ const fmtP = (p) => (p <= 0.001 ? 'p ≤ 0.001' : `p = ${p.toFixed(3)}`)
 const LEVEL = { major: '明顯轉向', moderate: '有變化', stable: '平穩' }
 const LV_OPACITY = { major: 1, moderate: 0.6, stable: 0.3 }
 const levelOf = (s) => (!s ? null : s.level ?? (s.ratio >= 3 && s.p <= 0.01 ? 'major' : s.ratio >= 1.5 && s.p <= 0.05 ? 'moderate' : 'stable'))
-// 轉變詞：「↓ recurrent → ↑ transformer · bert」
+// 用詞變化：「↓ recurrent → ↑ transformer · bert」
 function termsText(t, n = 3) {
   if (!t) return ''
   const d = (t.down ?? []).slice(0, n), u = (t.up ?? []).slice(0, n)
@@ -109,8 +109,8 @@ const option = computed(() => {
       formatter: (ps) => {
         const y = years.value[ps[0].dataIndex]
         const s = y.shift, d = yoyOf(y)
-        let h = `<b>${y.year} 年</b>${y.incomplete ? '（資料不完整）' : ''}<br/>新發表 <b>${num(y.count)}</b> 篇` + (d != null ? `（比前一年 ${fmtYoy(d)}）` : '')
-        if (!s) return h + '<br/><span style="opacity:.7">沒有前一年可比較</span>'
+        let h = `<b>${y.year} 年</b>${y.incomplete ? '（資料不完整）' : ''}<br/>論文 <b>${num(y.count)}</b> 篇` + (d != null ? `・年增 ${fmtYoy(d)}` : '')
+        if (!s) return h + '<br/><span style="opacity:.7">無前一年可比較</span>'
         const lv = levelOf(s)
         // 每個詞不斷行（避免 pre-trained 在連字號處折開）
         const t = termsText(s.terms).split(' ').map((w) => `<span style="white-space:nowrap">${esc(w)}</span>`).join(' ')
@@ -121,9 +121,9 @@ const option = computed(() => {
     },
     grid: [{ left: GRID_L, right: GRID_R, top: 30, height: 120 }, { left: GRID_L, right: GRID_R, top: 196, height: 130 }],
     xAxis: [axisX(0, false), axisX(1, true)],
-    yAxis: [axisY(0, '當年新論文', (v) => compact(v)), axisY(1, '轉向程度', null)],
+    yAxis: [axisY(0, '論文數', (v) => compact(v)), axisY(1, '轉向程度', null)],
     series: [
-      { name: '當年新論文', type: 'bar', xAxisIndex: 0, yAxisIndex: 0, barMaxWidth: 22, markArea: mark,
+      { name: '論文數', type: 'bar', xAxisIndex: 0, yAxisIndex: 0, barMaxWidth: 22, markArea: mark,
         data: years.value.map((y) => ({ value: y.count, itemStyle: { color: c.count, opacity: y.incomplete ? 0.4 : 1, borderRadius: [4, 4, 0, 0], decal: y.incomplete ? { symbol: 'rect', dashArrayX: [1, 0], dashArrayY: [2, 3], rotation: -Math.PI / 4, color: c.surface } : undefined } })) },
       { name: '轉向程度', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 22, markArea: mark,
         label: { show: true, position: 'top', color: c.shift, fontSize: 10, formatter: (p) => (levelOf(years.value[p.dataIndex].shift) === 'major' ? '▲' : '') },
@@ -178,17 +178,9 @@ async function enrichReps(y) {
   try {
     const r = await api.enrich(need)
     if (year.value !== y || !r?.importance) return
-    for (const l of lists) {
-      let gained = 0
-      for (const p of l.results) {
-        const im = r.importance[String(p.row)]
-        if (!im || !need.includes(p.row)) continue
-        if (im.percentile != null) gained++ // 補抓前 source = none，一定沒有百分位
-        p.importance = im
-      }
-      // 頁尾的涵蓋率跟著更新（其餘候選沒補抓，不變）；importance_coverage 留給搜尋說明：它決定了後端當時的排序
-      const n = Math.min(l.query?.k ?? 0, l.query?.eligible ?? Infinity)
-      if (gained && n) l.rank_coverage = Math.min(1, (l.rank_coverage ?? l.importance_coverage ?? 0) + gained / n)
+    for (const p of list) {
+      const im = r.importance[String(p.row)]
+      if (im && need.includes(p.row)) p.importance = im
     }
   } catch (e) { /* 補抓失敗不影響瀏覽 */ }
 }
@@ -215,7 +207,6 @@ const citeIndex = computed(() => Object.fromEntries((ai.value?.cited_rows ?? [])
 const titleOf = computed(() => Object.fromEntries([...(reps.value?.results ?? []), ...(prevReps.value?.results ?? [])].map((p) => [p.row, p.title])))
 const shown = computed(() => (tab.value === 'cur' ? reps.value : prevReps.value))
 const shownYear = computed(() => (tab.value === 'cur' ? year.value : year.value - 1))
-const shownEntry = computed(() => allYears.value.find((y) => y.year === shownYear.value))
 // 給 QueryInspector 寫白話句用的脈絡（鍵名依 lib/query.js 的 describeQuery）
 const inspectorCtx = computed(() => ({ shown: shown.value?.results.length ?? 0, rankBy: shown.value?.rank_by ?? 'importance', importanceCoverage: shown.value?.importance_coverage ?? null }))
 
@@ -253,7 +244,7 @@ async function runCompare() {
   } catch (e) {
     if (seq !== cmpSeq) return
     cmpRes.value = null; cmpState.value = 'error'
-    cmpErr.value = e.status === 400 ? '每段至少要有 20 篇論文，且 A 要早於 B。' : e.status === 404 ? '找不到這個類別。' : '比較失敗，請再試一次。'
+    cmpErr.value = e.status === 400 ? '每段至少 20 篇，且 A 須早於 B。' : e.status === 404 ? '找不到這個類別。' : '比較失敗。'
   }
 }
 function pickPair(p) { setCompare(p.a, p.b); runCompare() }
@@ -282,44 +273,44 @@ watch(() => route.query.year, (v) => { const y = Number(v); if (data.value && y 
 onMounted(load)
 </script>
 <template>
-  <div v-if="error" class="card state"><b>載入 {{ id }} 的時間軸失敗</b>可能是類別不存在，或後端沒有啟動。
-    <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" @click="load">重試</button><router-link to="/" class="btn quiet">回首頁選類別</router-link></div>
+  <div v-if="error" class="card state"><b>{{ id }} 時間軸載入失敗</b>類別不存在或後端未啟動。
+    <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" @click="load">重試</button><router-link to="/" class="btn quiet">回首頁</router-link></div>
   </div>
   <div v-else-if="!data" class="stack"><div class="sk" style="height:70px;max-width:520px"></div><div class="sk" style="height:420px"></div></div>
   <div v-else class="stack">
     <header class="spread" style="align-items:flex-end">
       <div>
-        <div class="eyebrow">領域時間軸</div>
+        <div class="eyebrow">類別時間軸</div>
         <h1>{{ nameOf(id) || id }} <span class="code">{{ id }}</span></h1>
-        <div class="mute num">共 {{ num(total) }} 篇・{{ allYears[0]?.year }}–{{ allYears.at(-1)?.year }} 年</div>
+        <div class="mute num">{{ num(total) }} 篇・{{ allYears[0]?.year }}–{{ allYears.at(-1)?.year }}</div>
       </div>
       <div class="tiles">
         <div v-if="cur" class="tile" data-testid="year-count">
-          <span>{{ cur.year }} 年新發表</span>
+          <span>{{ cur.year }} 年論文數</span>
           <b class="num">{{ num(cur.count) }}<small> 篇</small></b>
           <em v-if="cur.incomplete">資料不完整</em>
-          <em v-else-if="yoyOf(cur) != null" class="num">比前一年 {{ fmtYoy(yoyOf(cur)) }}</em>
+          <em v-else-if="yoyOf(cur) != null" class="num">年增 {{ fmtYoy(yoyOf(cur)) }}</em>
         </div>
-        <div v-if="peak" class="tile"><span>論文最多的一年</span><b class="num">{{ peak.year }}</b></div>
+        <div v-if="peak" class="tile"><span>論文數高峰</span><b class="num">{{ peak.year }}</b></div>
       </div>
     </header>
 
     <div v-if="range" class="card row" style="padding:10px 16px" data-testid="range-note">
-      <span class="chip ai">AI 解讀</span><span>只顯示 {{ range[0] }}–{{ range[1] }} 年。</span>
-      <router-link :to="{ path: route.path }" class="btn quiet sm">顯示全部年份</router-link>
+      <span>只顯示 {{ range[0] }}–{{ range[1] }}</span>
+      <router-link :to="{ path: route.path }" class="btn quiet sm">全部年份</router-link>
     </div>
 
     <section class="card">
       <div class="spread" style="align-items:flex-start">
         <div>
-          <h3>每年新發表的論文數，以及研究重心的轉變</h3>
+          <h3>每年論文數與轉向程度</h3>
           <div class="legend mute small">
-            <span><i class="sw count"></i>當年新論文</span>
+            <span><i class="sw count"></i>論文數</span>
             <span><i class="sw major"></i>明顯轉向 <span class="tri">▲</span></span>
             <span><i class="sw moderate"></i>有變化</span>
             <span><i class="sw stable"></i>平穩</span>
-            <span><i class="sw dash"></i>巧合水準</span>
-            <button class="link-btn" type="button" data-testid="shift-explain" :aria-expanded="showEx" @click="showEx = !showEx">怎麼算的？</button>
+            <span><i class="sw dash"></i>隨機基準（1×）</span>
+            <button class="link-btn" type="button" data-testid="shift-explain" :aria-expanded="showEx" @click="showEx = !showEx">計算方式</button>
           </div>
         </div>
         <div v-if="notable.length" class="row" data-testid="top-shifts">
@@ -329,7 +320,7 @@ onMounted(load)
       </div>
       <ShiftExplainer v-if="showEx" :n-perm="data.entity?.n_perm ?? 1000" @close="showEx = false" />
       <EraStrip v-if="shownEras.length" :eras="shownEras" :total="years.length" :first="allYears[0]?.year" :left="GRID_L" :right="GRID_R" @pick="pickEra" />
-      <v-chart ref="chart" class="chart" :option="option" autoresize @zr:click="onZrClick" role="img" :aria-label="`${id} 每年新發表論文數與轉向程度長條圖`" />
+      <v-chart ref="chart" class="chart" :option="option" autoresize @zr:click="onZrClick" role="img" :aria-label="`${id} 每年論文數與轉向程度`" />
       <div class="yearbar">
         <button class="icon-btn" type="button" aria-label="前一年" @click="step(-1)" :disabled="!year || year === years[0]?.year">‹</button>
         <div class="years" ref="yearStrip" role="group" aria-label="選擇年份">
@@ -340,11 +331,11 @@ onMounted(load)
         <button class="icon-btn" type="button" aria-label="後一年" @click="step(1)" :disabled="!year || year === years.at(-1)?.year">›</button>
       </div>
       <div class="spread mute small" style="margin-top:8px;align-items:flex-start">
-        <span v-if="incompleteYears.length">* {{ incompleteYears.join('、') }} 年資料不完整，論文數偏低。點任一年查看代表論文。</span><span v-else>點任一年查看代表論文。</span>
+        <span><template v-if="incompleteYears.length">* {{ incompleteYears.join('、') }} 年資料不完整，論文數偏低。</template></span>
         <details class="tbl">
           <summary>以表格檢視</summary>
           <table class="data num">
-            <thead><tr><th>年份</th><th>新發表</th><th>年增</th><th>轉向程度</th><th>倍數</th><th>p 值</th><th class="tt">轉變詞</th></tr></thead>
+            <thead><tr><th>年份</th><th>論文數</th><th>年增</th><th>轉向程度</th><th>倍數</th><th>p 值</th><th class="tt">用詞變化</th></tr></thead>
             <tbody><tr v-for="y in years" :key="y.year">
               <td>{{ y.year }}{{ y.incomplete ? '*' : '' }}</td><td>{{ num(y.count) }}</td><td>{{ yoyOf(y) != null ? fmtYoy(yoyOf(y)) : '—' }}</td>
               <td>{{ y.shift ? LEVEL[levelOf(y.shift)] : '—' }}</td><td>{{ y.shift ? y.shift.ratio.toFixed(2) + '×' : '—' }}</td>
@@ -359,19 +350,18 @@ onMounted(load)
       <div class="stack" data-testid="reps-wrap">
         <div class="spread" style="align-items:flex-start;flex-wrap:nowrap">
           <div style="min-width:0;flex:1">
-            <h2>{{ shownYear }} 年的代表論文</h2>
-            <div class="mute" v-if="shownEntry">{{ shownYear }} 年新發表 {{ num(shownEntry.count) }} 篇</div>
+            <h2>{{ shownYear }} 年代表論文</h2>
             <div v-if="cur?.shift" class="shift-line" data-testid="shift-line" :title="`倍數 ${cur.shift.ratio.toFixed(2)}×・${fmtP(cur.shift.p)}・相對 ${cur.shift.prev_year} 年`">
               <b>{{ year }} {{ LEVEL[curLevel] }}</b><span v-if="curLevel === 'major'" class="tri"> ▲</span><template v-if="curTerms">：{{ curTerms }}</template>
             </div>
           </div>
           <div v-if="prevReps" class="seg" role="group" aria-label="切換年份">
-            <button type="button" :aria-pressed="tab === 'prev'" @click="tab = 'prev'" data-testid="tab-prev">{{ year - 1 }}（前一年）</button>
+            <button type="button" :aria-pressed="tab === 'prev'" @click="tab = 'prev'" data-testid="tab-prev">{{ year - 1 }}</button>
             <button type="button" :aria-pressed="tab === 'cur'" @click="tab = 'cur'" data-testid="tab-cur">{{ year }}</button>
           </div>
         </div>
         <div v-if="repsState === 'loading'" class="stack"><div v-for="i in 4" :key="i" class="sk" style="height:92px"></div></div>
-        <div v-else-if="repsState === 'error'" class="card state"><b>載入代表論文失敗</b><button class="btn" style="margin-top:8px" @click="loadYear(year)">重試</button></div>
+        <div v-else-if="repsState === 'error'" class="card state"><b>代表論文載入失敗</b><button class="btn" style="margin-top:8px" @click="loadYear(year)">重試</button></div>
         <div v-else-if="shown" class="stack" data-testid="reps" style="--gap:10px">
           <QueryInspector :query="shown.query" purpose="reps" :context="inspectorCtx" />
           <article v-for="(p, i) in shown.results" :key="p.row" class="paper" :class="{ hot: hot === p.row, flash: flash === p.row }" :data-row="p.row">
@@ -382,42 +372,36 @@ onMounted(load)
                 <div class="paper-meta">{{ authorsShort(p.authors) }}・{{ p.v1 }}</div>
                 <div class="paper-foot">
                   <ImportanceBadge :importance="p.importance" />
-                  <span class="simbar" title="與該年所有論文語意重心的相似度"><i><b :style="{ width: Math.round(Math.max(0, Math.min(1, p.similarity)) * 100) + '%' }"></b></i>代表性 {{ p.similarity.toFixed(2) }}</span>
-                  <span v-if="citeIndex[p.row]" class="chip accent">AI 解讀引用 [{{ citeIndex[p.row] }}]</span>
+                  <span class="simbar" title="與當年主題重心的相似度"><i><b :style="{ width: Math.round(Math.max(0, Math.min(1, p.similarity)) * 100) + '%' }"></b></i>相似度 {{ p.similarity.toFixed(2) }}</span>
+                  <span v-if="citeIndex[p.row]" class="chip accent" :title="`轉向解讀的引用 [${citeIndex[p.row]}]`">解讀 [{{ citeIndex[p.row] }}]</span>
                   <span style="margin-left:auto;display:inline-flex;align-items:center;gap:10px;white-space:nowrap"><a :href="arxivUrl(p.arxiv_id)" target="_blank" rel="noopener" class="small">arXiv ↗</a>
-                    <router-link :to="`/vertical/${p.row}`" class="btn ghost sm">追前後脈絡 →</router-link></span>
+                    <router-link :to="`/vertical/${p.row}`" class="btn ghost sm">查前後研究 →</router-link></span>
                 </div>
               </div>
             </div>
           </article>
-          <div v-if="!shown.results.length" class="card state"><b>這一年沒有可顯示的代表論文</b></div>
-          <div class="mute small" data-testid="rank-coverage" title="同年、同類別的論文抓到 9 成以上的引用資料才計算被引排名；只有被引次數的不算">被引排名涵蓋 {{ Math.round((shown.rank_coverage ?? shown.importance_coverage ?? 0) * 100) }}% 的候選論文。</div>
+          <div v-if="!shown.results.length" class="card state"><b>這一年沒有代表論文</b></div>
         </div>
       </div>
 
       <aside class="ai-panel sticky" data-testid="ai-panel">
-        <div class="ai-head">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M7 0l1.6 4.4L13 6l-4.4 1.6L7 12 5.4 7.6 1 6l4.4-1.6z"/></svg>
-          AI 解讀：{{ year - 1 }} → {{ year }}
-        </div>
+        <div class="ai-head">轉向解讀：{{ year - 1 }} → {{ year }}</div>
         <template v-if="aiState === 'idle'">
-          <p class="mute">讓 Claude 閱讀這兩年代表論文的摘要，整理研究重心從什麼轉到什麼。每點都標出依據的論文。</p>
-          <button class="btn" type="button" :disabled="!reps || !prevReps" @click="explain" data-testid="ai-go">AI 解讀這次轉變</button>
-          <div v-if="reps && !prevReps" class="mute small" style="margin-top:6px">這是第一個年份，沒有前一年可以比較。</div>
+          <p class="mute">依兩年代表論文的摘要，整理研究重心的轉向，每點附引用。</p>
+          <button class="btn" type="button" :disabled="!reps || !prevReps" @click="explain" data-testid="ai-go">AI 解讀</button>
+          <div v-if="reps && !prevReps" class="mute small" style="margin-top:6px">第一個年份，無前一年可比較。</div>
         </template>
         <div v-else-if="aiState === 'loading'" class="stack" aria-live="polite">
-          <div class="mute">Claude 正在閱讀 {{ (reps?.results.length ?? 0) + (prevReps?.results.length ?? 0) }} 篇摘要<span class="dots"></span></div>
+          <div class="mute">解讀中（{{ (reps?.results.length ?? 0) + (prevReps?.results.length ?? 0) }} 篇摘要）<span class="dots"></span></div>
           <div class="sk" style="height:20px;width:80%"></div>
           <div class="row" style="flex-wrap:nowrap"><div class="sk" style="height:96px;flex:1"></div><div class="sk" style="height:96px;flex:1"></div></div>
         </div>
-        <div v-else-if="aiState === 'unavailable'" class="mute" style="margin-top:8px" data-testid="ai-off">AI 解讀目前無法使用（離線模式且沒有這一年的快取）。代表論文仍可正常瀏覽。</div>
-        <div v-else-if="aiState === 'error'" style="margin-top:8px" data-testid="ai-retry"><span class="mute">{{ AI.retry }}。</span> <button class="btn quiet sm" @click="explain">重試</button></div>
+        <div v-else-if="aiState === 'unavailable'" class="mute" style="margin-top:8px" data-testid="ai-off">AI 解讀無法使用（離線且這一年無快取）。</div>
+        <div v-else-if="aiState === 'error'" style="margin-top:8px" data-testid="ai-retry"><span class="mute">{{ AI.failed }}。</span> <button class="btn quiet sm" @click="explain">重試</button></div>
         <div v-else-if="ai" data-testid="ai-summary">
           <ShiftCard v-if="ai.headline" :data="ai" :active="hot" :titles="titleOf" @hover="hot = $event" @pick="pickCite" />
-          <!-- 只接受結構化的轉變卡；舊版後端（v1）只回純文字段落，不再直接顯示，改提示重啟 -->
-          <div v-else class="state" data-testid="ai-outdated"><b>後端版本過舊</b>這個回應沒有轉變卡需要的結構化欄位。請重新啟動後端（<code>uvicorn app.backend.main:app</code>）後再按一次「AI 解讀這次轉變」。</div>
-          <div class="mute small" style="margin-top:10px">點數字可跳到對應的論文。AI 生成，請核對原文。</div>
-          <div class="mute small" style="margin-top:4px">{{ ai.model }}・{{ ai.source === 'cache' ? '來自快取' : '即時產生' }}</div>
+          <!-- 只接受結構化的轉向解讀；舊版後端（v1）只回純文字段落，不再直接顯示，改提示重啟 -->
+          <div v-else class="state" data-testid="ai-outdated"><b>後端版本過舊</b>回應缺少結構化欄位。請重啟後端（<code>uvicorn app.backend.main:app</code>）後再試。</div>
         </div>
       </aside>
     </section>
@@ -425,11 +409,11 @@ onMounted(load)
     <section ref="cmpEl" class="card" data-testid="compare">
       <div class="spread">
         <div>
-          <h3>比較兩段時間</h3>
-          <div class="mute small">用標題用詞比較：↓ 在 A 較突出，↑ 在 B 較突出。</div>
+          <h3>兩段時間比較</h3>
+          <div class="mute small">比較標題用詞：↓ A 較常見，↑ B 較常見。</div>
         </div>
         <div v-if="eraPairs.length" class="row">
-          <span class="mute small">依時期：</span>
+          <span class="mute small">時期：</span>
           <button v-for="p in eraPairs" :key="p.a.from" class="btn ghost sm" type="button" @click="pickPair(p)">{{ spanText(p.a.from, p.a.to) }} → {{ spanText(p.b.from, p.b.to) }}</button>
         </div>
       </div>
@@ -442,14 +426,14 @@ onMounted(load)
           <select v-model.number="cmp.b[0]" aria-label="B 起始年"><option v-for="v in yearNums" :key="v" :value="v">{{ v }}</option></select>–<select v-model.number="cmp.b[1]" aria-label="B 結束年"><option v-for="v in yearNums" :key="v" :value="v">{{ v }}</option></select>
         </fieldset>
         <button class="btn sm" type="submit" :disabled="!cmpValid || cmpState === 'loading'" data-testid="compare-go">比較</button>
-        <span v-if="!cmpValid" class="mute small">A 要整段早於 B。</span>
+        <span v-if="!cmpValid" class="mute small">A 須早於 B。</span>
       </form>
       <div v-if="cmpState === 'loading'" class="sk" style="height:58px;margin-top:12px"></div>
-      <div v-else-if="cmpState === 'error'" class="mute small" style="margin-top:10px">{{ cmpErr }} <button class="btn quiet sm" type="button" @click="runCompare">再試一次</button></div>
+      <div v-else-if="cmpState === 'error'" class="mute small" style="margin-top:10px">{{ cmpErr }} <button class="btn quiet sm" type="button" @click="runCompare">重試</button></div>
       <div v-else-if="cmpRes" class="cmp-res" data-testid="compare-result">
         <div class="mute small num">A {{ spanText(cmpRes.a.from, cmpRes.a.to) }}・{{ num(cmpRes.a.count) }} 篇 → B {{ spanText(cmpRes.b.from, cmpRes.b.to) }}・{{ num(cmpRes.b.count) }} 篇</div>
-        <div class="cmp-line"><b class="dn" aria-label="在 A 較突出">↓</b><span v-for="t in cmpRes.terms?.down ?? []" :key="t" class="chip">{{ t }}</span><span v-if="!(cmpRes.terms?.down ?? []).length" class="mute small">沒有明顯的詞</span></div>
-        <div class="cmp-line"><b class="up" aria-label="在 B 較突出">↑</b><span v-for="t in cmpRes.terms?.up ?? []" :key="t" class="chip accent">{{ t }}</span><span v-if="!(cmpRes.terms?.up ?? []).length" class="mute small">沒有明顯的詞</span></div>
+        <div class="cmp-line"><b class="dn" aria-label="A 較常見">↓</b><span v-for="t in cmpRes.terms?.down ?? []" :key="t" class="chip">{{ t }}</span><span v-if="!(cmpRes.terms?.down ?? []).length" class="mute small">無明顯用詞</span></div>
+        <div class="cmp-line"><b class="up" aria-label="B 較常見">↑</b><span v-for="t in cmpRes.terms?.up ?? []" :key="t" class="chip accent">{{ t }}</span><span v-if="!(cmpRes.terms?.up ?? []).length" class="mute small">無明顯用詞</span></div>
       </div>
     </section>
   </div>

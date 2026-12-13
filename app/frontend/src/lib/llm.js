@@ -3,7 +3,7 @@
 // 其他錯誤（限流 llm_rate_limited、連線／逾時 llm_connection、502 系列、網路中斷）都是暫時性的，要保留按鈕讓使用者重試。
 export const isLlmOff = (e) => e?.detail === 'llm_unavailable'
 export const llmState = (e) => (isLlmOff(e) ? 'unavailable' : 'error')
-// 介面上 AI 功能的統一用語
+// 介面上 AI 功能的統一用語（用詞見 docs/ui-glossary.md）；旁邊都有「重試」按鈕，所以這裡不再寫「請重試」
 export const AI = {
-  retry: '暫時失敗，請重試',
+  failed: '暫時失敗',
 }

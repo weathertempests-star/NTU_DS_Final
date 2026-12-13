@@ -59,6 +59,8 @@ F8 仍然成立。
 
 ### 3.1 時間軸頁的呈現（batch2，2026-12-11）
 
+> 12/13 起介面用詞已統一並移除資料來源註記（頁尾、「AI 生成，請核對原文」、模型名稱、「來自快取」、被引排名涵蓋率、首頁引用資料覆蓋率標籤）。本節與 §3.2 的示意保留 batch2 當時的寫法；現行用詞以 [docs/ui-glossary.md](../docs/ui-glossary.md) 為準。
+
 ```
 每年新發表的論文數，以及研究重心的轉變   明顯轉向：2015・↑ neural｜2020・↑ transformers｜2019・↑ transformer
 共 38,147 篇・1994–2022 年                                       2013 年新發表 333 篇（比前一年 +48%）
@@ -161,10 +163,12 @@ def vertical(seed_row, scope=None, k=10):
 
 ## 7. 簡報 Demo 腳本（建議）
 
+介面上的按鈕與標題用詞見 [docs/ui-glossary.md](../docs/ui-glossary.md)（12/13 統一）。
+
 1. 痛點：清單看不出研究的演變（1 分鐘）。
-2. 類別時間軸 `cs.CL`：2015、2019–2020 年的轉向，打開 AI 解讀（2 分鐘）。
-3. 點選 2013 年 → 代表作含 *Efficient Estimation of Word Representations in Vector Space* → 當種子 → 看前人研究與後續發展兩欄，並打開查詢檢視器（3 分鐘）。
-4. 第二個領域 `cs.CV`：2015 年深度學習進入、2021 年 transformer；或以 *Attention Is All You Need* 當種子看 AI 解讀關係（1.5 分鐘）。
+2. 類別時間軸 `cs.CL`：2015、2019–2020 年的轉向，在「轉向解讀」按「AI 解讀」；打開「計算方式」（2 分鐘）。
+3. 點選 2013 年 → 代表論文含 *Efficient Estimation of Word Representations in Vector Space* → 點標題當種子 → 看「前人研究」與「後續研究」兩欄，並打開清單上方的「技術細節」（3 分鐘）。
+4. 第二個類別 `cs.CV`：2015 年深度學習進入、2021 年 transformer；或以 *Attention Is All You Need* 當種子按「AI 判讀關係」（1.5 分鐘）。
 5. 為甚麼要快：一次互動等於數十次 filtered 查詢，顯示實測時間（1.5 分鐘）。
 6. 限制與下一步（1 分鐘）：含「作者時間軸未實作」。
 
@@ -172,19 +176,19 @@ def vertical(seed_row, scope=None, k=10):
 
 **目前可重播的 demo 路徑（2026-12-11，WP-I 驗證過；`e2e-real/real.spec.js` 會走完整條路徑）：**
 
-1. 首頁：cs.CL 的標籤是「含引用證據」。
+1. 首頁：建議起點 cs.CL（12/13 起不再顯示「含引用證據」覆蓋率標籤，也沒有頁尾）。
 2. cs.CL 時間軸：
    - 時期條有 transformer。
-   - 依序點 2015、2019、2020、2013，看轉向程度與轉變詞。
-   - 每個年份打開 AI 轉變卡。2013 的 headline 是「從語言模型加速轉向大規模詞向量」，2019 是「從句子表徵轉向 Transformer 預訓練模型」。
-   - 打開說明卡。
-   - 執行兩段比較（2015–18 → 2019–22）。
+   - 依序點 2015、2019、2020、2013，看轉向程度與用詞變化。
+   - 每個年份按「AI 解讀」打開轉向解讀。headline 由快取重播，以畫面為準（2013 年目前是「從詞彙資源轉向大規模詞向量」）。
+   - 打開「計算方式」說明卡。
+   - 執行兩段時間比較（2015–18 → 2019–22）。
 3. word2vec（row 400371）縱向查詢：
-   - 全 arXiv 範圍的關係判讀與脈絡圖：方法前身 3、延伸 7、同問題 6、字面相似 4。
+   - 全 arXiv 範圍按「AI 判讀關係」，看脈絡圖：方法前身 3、延伸／應用 7、同問題・不同方法 6、字面相似 4。
    - 只看 cs.CL 的範圍。
-4. 選 4 篇產生 related-work 草稿，分組大綱 3 組。
+4. 選 4 篇按「AI 草擬 related work」，分組大綱 3 組。
 
-5. （12/13 起，`real.spec.js` 第二個測試）首頁三個「試試看」chip；cs.CL 2014–2018、2022；cs.CV 2015、2021；首頁建議卡片帶到的年份（cs.LG 2017、stat.ML 2017）；*Attention Is All You Need*（row 858497）全 arXiv 與只看 cs.CL 的關係解讀，以及全 arXiv 前人研究前 4 篇的 related-work 草稿。
+5. （12/13 起，`real.spec.js` 第二個測試）首頁三個「範例」chip；cs.CL 2014–2018、2022；cs.CV 2015、2021；首頁建議起點帶到的年份（cs.LG 2017、stat.ML 2017）；*Attention Is All You Need*（row 858497）全 arXiv 與只看 cs.CL 的關係判讀，以及全 arXiv 前人研究前 4 篇的 related-work 草稿。
 
 離線重播（`DEMO_OFFLINE=1`）只會命中同一組 rows 與 terms 的快取。抓取已於 12/12 完成，快取 12/12 重建、12/13 擴充，見 [10](10-deliverables.md)。
 

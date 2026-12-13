@@ -1,5 +1,5 @@
 <script setup>
-// 時間軸縮圖：種子在中間的直線，左邊是前人研究、右邊是後續發展。
+// 時間分布圖：種子在中間的直線，左邊是前人研究、右邊是後續研究。
 // 橫軸是首次上傳時間，縱軸是與種子的相似度；實心點代表有引用證據。
 import { computed } from 'vue'
 const props = defineProps({ seed: Object, before: Array, after: Array, hot: [Number, String] })
@@ -33,7 +33,7 @@ const hasEv = (p) => p.evidence && (p.evidence.cites_seed || p.evidence.cited_by
 </script>
 <template>
   <figure class="taxis" data-testid="time-axis">
-    <svg :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="`時間軸：${before.length} 篇前人研究、${after.length} 篇後續發展`">
+    <svg :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="`時間分布：前人研究 ${before.length} 篇、後續研究 ${after.length} 篇`">
       <line :x1="L" :x2="W - R" :y1="H - B" :y2="H - B" class="ax" />
       <g v-for="t in ticks" :key="t.yr"><line :x1="t.x" :x2="t.x" :y1="H - B" :y2="H - B + 4" class="ax" /><text :x="t.x" :y="H - B + 17" text-anchor="middle" class="tk">{{ t.yr }}</text></g>
       <text v-for="v in yt" :key="v" :x="L - 8" :y="y(v) + 4" text-anchor="end" class="tk">{{ v.toFixed(2) }}</text>
@@ -52,8 +52,8 @@ const hasEv = (p) => p.evidence && (p.evidence.cites_seed || p.evidence.cited_by
     </svg>
     <figcaption class="mute small row" style="gap:16px">
       <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" class="lg ev" /></svg> 有引用證據</span>
-      <span><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="lg" /></svg> 只有標題相似</span>
-      <span>橫軸：首次上傳 arXiv 的時間；越高代表標題與種子越相似。點圓點可跳到該論文。</span>
+      <span><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="lg" /></svg> 無引用證據</span>
+      <span>橫軸：首次上傳時間；縱軸：與種子的相似度</span>
     </figcaption>
   </figure>
 </template>

@@ -1,6 +1,6 @@
 <script setup>
-// 脈絡圖：用已完成的 AI 關係判讀（/llm/relations）排出「方法前身 → 種子 → 延伸／應用」，
-// 「同問題・不同方法」放在下方；「只是字面相似」不列入。不另外呼叫 LLM。
+// 脈絡圖：用已完成的關係判讀（/llm/relations）排出「方法前身 → 種子 → 延伸／應用」，
+// 「同問題・不同方法」放在下方；「字面相似」不列入。不另外呼叫 LLM。
 // 點一篇送出 pick（由頁面捲到清單中的那篇），滑過送出 hover（與時間軸縮圖、清單連動）。
 import { computed } from 'vue'
 import { gap } from '../lib/format.js'
@@ -22,8 +22,8 @@ const by = computed(() => {
   return g
 })
 const SIDES = [
-  { key: 'method_precursor', label: '方法前身', color: 'var(--rel-precursor)', empty: 'AI 沒有判定出方法前身' },
-  { key: 'extension', label: '延伸／應用', color: 'var(--rel-ext)', empty: 'AI 沒有判定出延伸或應用' },
+  { key: 'method_precursor', label: '方法前身', color: 'var(--rel-precursor)', empty: '無方法前身' },
+  { key: 'extension', label: '延伸／應用', color: 'var(--rel-ext)', empty: '無延伸／應用' },
 ]
 const hasEv = (p) => !!(p.evidence && (p.evidence.cites_seed || p.evidence.cited_by_seed))
 const yearOf = (p) => String(p.v1 || '').slice(0, 4)
@@ -34,9 +34,9 @@ const reason = (p) => props.rel[p.row]?.reason || ''
     <div class="spread lm-top">
       <div>
         <h3>脈絡圖</h3>
-        <div class="mute small">依 AI 解讀的關係排列，箭頭是方法傳承的方向。點一篇可跳到清單中的位置。</div>
+        <div class="mute small">箭頭為方法傳承方向。</div>
       </div>
-      <span v-if="by.lexical_only.length" class="mute small num">另有 {{ by.lexical_only.length }} 篇只是字面相似，未列入</span>
+      <span v-if="by.lexical_only.length" class="mute small num">另有 {{ by.lexical_only.length }} 篇字面相似，未列入</span>
     </div>
 
     <div class="lm-flow">
@@ -51,10 +51,10 @@ const reason = (p) => props.rel[p.row]?.reason || ''
         <div class="lm-col" :style="{ '--c': s.color }" :data-testid="`lineage-${s.key}`">
           <div class="lm-h"><i></i>{{ s.label }}<span class="num">{{ by[s.key].length }}</span></div>
           <button v-for="p in by[s.key]" :key="p.row" type="button" class="lm-node" :class="{ hot: hot === p.row }" data-testid="lineage-node"
-                  :title="reason(p) ? `${p.title}\nAI：${reason(p)}` : p.title"
+                  :title="reason(p) ? `${p.title}\n${reason(p)}` : p.title"
                   @mouseenter="emit('hover', p.row)" @mouseleave="emit('hover', null)" @focus="emit('hover', p.row)" @blur="emit('hover', null)" @click="emit('pick', p.row)">
             <span class="lm-t">{{ p.title }}</span>
-            <span class="lm-m num">{{ yearOf(p) }}・{{ gap(p.v1_ts, seed.v1_ts) }}<span v-if="hasEv(p)" class="lm-ev" title="OpenAlex 有引用關係">✓ 引用</span></span>
+            <span class="lm-m num">{{ yearOf(p) }}・{{ gap(p.v1_ts, seed.v1_ts) }}<span v-if="hasEv(p)" class="lm-ev" title="有引用證據">✓ 引用</span></span>
           </button>
           <div v-if="!by[s.key].length" class="lm-empty">{{ s.empty }}</div>
         </div>
@@ -65,10 +65,10 @@ const reason = (p) => props.rel[p.row]?.reason || ''
       <div class="lm-h"><i></i>同問題・不同方法<span class="num">{{ by.same_problem.length }}</span></div>
       <div class="lm-grid">
         <button v-for="p in by.same_problem" :key="p.row" type="button" class="lm-node" :class="{ hot: hot === p.row }" data-testid="lineage-node"
-                :title="reason(p) ? `${p.title}\nAI：${reason(p)}` : p.title"
+                :title="reason(p) ? `${p.title}\n${reason(p)}` : p.title"
                 @mouseenter="emit('hover', p.row)" @mouseleave="emit('hover', null)" @focus="emit('hover', p.row)" @blur="emit('hover', null)" @click="emit('pick', p.row)">
           <span class="lm-t">{{ p.title }}</span>
-          <span class="lm-m num">{{ yearOf(p) }}・{{ gap(p.v1_ts, seed.v1_ts) }}<span v-if="hasEv(p)" class="lm-ev" title="OpenAlex 有引用關係">✓ 引用</span></span>
+          <span class="lm-m num">{{ yearOf(p) }}・{{ gap(p.v1_ts, seed.v1_ts) }}<span v-if="hasEv(p)" class="lm-ev" title="有引用證據">✓ 引用</span></span>
         </button>
       </div>
     </div>

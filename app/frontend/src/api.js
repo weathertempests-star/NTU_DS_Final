@@ -28,7 +28,6 @@ export const api = {
   // 兩段時間比較（batch2 契約 C1）
   compare: (id, a, b) =>
     req('GET', '/timeline/compare?' + qs({ entity_type: 'category', entity_id: id, a_from: a[0], a_to: a[1], b_from: b[0], b_to: b[1] })),
-  // OpenAlex（batch2 契約 C3）
-  coverage: (labels) => req('GET', '/openalex/coverage?' + qs({ labels: labels.join(',') })),
+  // OpenAlex 即時補抓（batch2 契約 C3）
   enrich: (rows, seed_row = null) => req('POST', '/openalex/enrich', { rows, seed_row }),
 }

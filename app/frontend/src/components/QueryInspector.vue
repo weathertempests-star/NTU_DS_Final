@@ -17,18 +17,18 @@ const filterJson = computed(() => JSON.stringify(props.query?.filter ?? null, nu
   <div v-if="query" class="qi" data-testid="query-inspector" :data-purpose="d.purpose || undefined">
     <p class="qi-line" data-testid="query-line">
       <svg class="qi-ico" width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M12.5 12.5L16 16"/></svg>
-      <span class="qi-text"><template v-for="(s, i) in d.parts" :key="i"><span v-if="s.tags" class="qi-tags"><span v-for="(t, j) in s.tags" :key="j" class="qi-tag" :class="[t.kind, { neg: t.neg }]" :title="t.title">{{ t.text }}</span></span><b v-else-if="'n' in s" class="num">{{ num(s.n) }}</b><template v-else>{{ s.t }}</template></template><span class="qi-ms num">・{{ fmtMs(query.latency_ms) }}<template v-if="query.source === 'cache'">・快取</template></span></span>
+      <span class="qi-text"><template v-for="(s, i) in d.parts" :key="i"><span v-if="s.tags" class="qi-tags"><span v-for="(t, j) in s.tags" :key="j" class="qi-tag" :class="[t.kind, { neg: t.neg }]" :title="t.title">{{ t.text }}</span></span><b v-else-if="'n' in s" class="num">{{ num(s.n) }}</b><template v-else>{{ s.t }}</template></template><span class="qi-ms num">・{{ fmtMs(query.latency_ms) }}</span></span>
     </p>
     <details class="qi-tech" data-testid="query-tech">
-      <summary>技術細節<span class="mute">（查詢向量、filter JSON、k、引擎）</span></summary>
+      <summary>技術細節<span class="mute">（查詢向量、篩選條件、k、引擎）</span></summary>
       <dl>
         <dt>查詢向量</dt><dd><code>{{ query.vector }}</code></dd>
         <dt>篩選條件</dt><dd><pre class="qi-json" data-testid="query-filter">{{ filterJson }}</pre></dd>
-        <dt>符合篩選的論文</dt><dd class="num">{{ num(query.eligible) }} 篇</dd>
-        <dt>取回筆數 k</dt><dd class="num">{{ query.k }}<span v-if="query.requested_k">（顯示 {{ query.requested_k }}，多取的用來去除重複）</span></dd>
+        <dt>符合條件</dt><dd class="num">{{ num(query.eligible) }} 篇</dd>
+        <dt>k</dt><dd class="num">{{ query.k }}<span v-if="query.requested_k">（顯示 {{ query.requested_k }}，多取的用於去重）</span></dd>
         <template v-if="query.rounds > 1"><dt>查詢回合</dt><dd class="num">{{ query.rounds }} 次（去重後不足 {{ query.requested_k ?? query.k }} 篇時加大 k 重查）</dd></template>
-        <dt>搜尋引擎</dt><dd>{{ query.engine === 'exact' ? '精確搜尋（exact）' : query.engine }}</dd>
-        <dt>耗時</dt><dd class="num">{{ query.latency_ms }} ms・{{ query.source === 'cache' ? '來自快取' : '即時計算' }}</dd>
+        <dt>引擎</dt><dd>{{ query.engine === 'exact' ? 'exact（精確搜尋）' : query.engine }}</dd>
+        <dt>耗時</dt><dd class="num">{{ query.latency_ms }} ms・{{ query.source === 'cache' ? '快取' : '即時計算' }}</dd>
       </dl>
     </details>
   </div>

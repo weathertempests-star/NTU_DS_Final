@@ -2,9 +2,9 @@
 
 資料科學期末專案 Part II。在 2,138,591 篇 arXiv 論文標題向量上做 **filtered ANN**（帶篩選條件的近似最近鄰搜尋），並做成 Web 應用：
 
-- **時間軸**：選一個類別（如 `cs.CL`），看每年篇數、研究方向轉向強度與每年代表作。
-- **縱向查詢**：點一篇論文，找出它的「前人研究」（更早、語意相近）與「後續發展」（更晚、語意相近）。
-- **引用證據與 AI 解讀**（選用）：OpenAlex 引用資料；Claude API 的「AI 解讀」（查詢、年份轉變、論文關係）與「AI 草擬 related work」。
+- **時間軸**：選一個類別（如 `cs.CL`），看每年論文數、轉向程度與每年代表論文。
+- **縱向查詢**：點一篇論文，找出它的「前人研究」（更早、語意相近）與「後續研究」（更晚、語意相近）。
+- **引用證據與 AI 功能**（選用）：OpenAlex 引用資料；Claude API 的「AI 解析」（首頁查詢）、「AI 解讀」（年份轉向）、「AI 判讀關係」與「AI 草擬 related work」。介面用詞見 [docs/ui-glossary.md](docs/ui-glossary.md)。
 
 技術：後端 FastAPI（Python），前端 Vue 3 + Vite，資料全部在本機 RAM。設計細節見 [wiki/](wiki/README.md)。
 
@@ -142,7 +142,7 @@ cp .env.example .env
 
 | 變數 | 必填？ | 說明 |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | 選填 | Claude API key，用於「AI 解讀」與「AI 草擬 related work」。到 <https://platform.claude.com/settings/keys> 建立。不填時 LLM 區塊會自動隱藏，其他功能照常。 |
+| `ANTHROPIC_API_KEY` | 選填 | Claude API key，用於 AI 解析、AI 解讀、AI 判讀關係與 AI 草擬 related work。到 <https://platform.claude.com/settings/keys> 建立。不填時 LLM 區塊會自動隱藏，其他功能照常。 |
 | `OPENALEX_API_KEY` | 選填 | OpenAlex key；不填也能用（速度較慢）。到 <https://openalex.org/settings/api> 取得。 |
 | `OPENALEX_MAILTO` | 選填 | 你的聯絡信箱，OpenAlex 建議附上。 |
 | `ARXIV_DATA_DIR` | 預設即可 | 資料集位置，預設 `Dataset/arxiv`。 |
@@ -213,7 +213,7 @@ curl http://localhost:8000/api/health
 
 ### Demo 模式（`DEMO_OFFLINE=1`）
 
-簡報或錄影時，用離線模式啟動：AI 功能只讀本機快取（`app/data_cache/llm_cache.sqlite`），不連網、不花錢，也不會因為限流卡住。快取沒有的請求會顯示「AI 解讀目前無法使用（離線模式且沒有快取）」，其他功能照常。
+簡報或錄影時，用離線模式啟動：AI 功能只讀本機快取（`app/data_cache/llm_cache.sqlite`），不連網、不花錢，也不會因為限流卡住。快取沒有的請求會顯示「AI 解讀無法使用（離線且這一年無快取）」或「AI 判讀無法使用（離線且無快取）」等訊息，其他功能照常。
 
 ```powershell
 $env:DEMO_OFFLINE = "1"
@@ -239,7 +239,7 @@ npm run dev
 
 用瀏覽器打開 <http://localhost:5173>。前端會把 `/api` 請求轉給 `http://localhost:8000` 的後端。
 
-試試看：搜尋 `cs.CL` → 點時間軸上的 2013 年 → 點一篇代表作 → 看「前人研究」與「後續發展」。
+試用：搜尋 `cs.CL` → 點時間軸上的 2013 年 → 點一篇代表論文 → 看「前人研究」與「後續研究」。
 
 ### 沒有資料集也想先看介面？
 
@@ -300,8 +300,8 @@ npx playwright test
 ```
 
 **真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。兩個測試把 12/15 demo 會點的路徑全部點過一次：
-- 主路徑：cs.CL 的轉變卡 → word2vec 縱向查詢 → AI 解讀關係 → related-work 草稿。
-- 「demo 快取」：試試看 chip、更多年份、建議卡片、*Attention Is All You Need* 種子。
+- 主路徑：cs.CL 的轉向解讀 → word2vec 縱向查詢 → AI 判讀關係 → related-work 草稿。
+- 「demo 快取」：首頁範例 chip、更多年份、建議起點卡片、*Attention Is All You Need* 種子。
 
 用法：
 - 以 `DEMO_OFFLINE=0` 跑：沒有快取的 AI 請求會**呼叫 Claude API、產生費用**，結果寫進本機快取。同樣的輸入之後都走快取，不重複計費。
@@ -350,8 +350,8 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 | Playwright 出現 `Port 5199 is already in use`（或 5198） | 之前的 Vite 還沒關（設定用 `--strictPort`，不會自動換 port）。關掉那個終端機或程序後再跑。 |
 | 前端畫面出現「無法連線」或 API 錯誤 | 確認後端正在跑，且第 7 節的 health 檢查有回應。 |
 | 後端第一次請求時被系統砍掉、或電腦變很慢 | 記憶體不足。後端實測約佔 4 GB，請確保至少 6 GB 可用 RAM；關掉其他大型程式。 |
-| 顯示「AI 解讀目前無法使用」 | 沒填 `ANTHROPIC_API_KEY`，或 `DEMO_OFFLINE=1` 且快取裡沒有這筆。屬於正常的降級行為。 |
-| 顯示「暫時失敗，請重試」 | Claude API 限流、連線失敗或逾時（單次 45 秒、自動重試 1 次）。按「重試」即可，功能不會被隱藏。 |
+| 顯示「AI 解析／解讀／判讀／草擬無法使用」 | 沒填 `ANTHROPIC_API_KEY`，或 `DEMO_OFFLINE=1` 且快取裡沒有這筆。屬於正常的降級行為。 |
+| 顯示「暫時失敗」 | Claude API 限流、連線失敗或逾時（單次 45 秒、自動重試 1 次）。按「重試」即可，功能不會被隱藏。 |
 | 沒有引用徽章 | 沒有抓該類別的 OpenAlex 資料，見第 6 節選用步驟。 |
 | pytest 出現 `PermissionError: [WinError 5] ... pytest-of-<使用者>` | 系統暫存資料夾裡的舊 pytest 資料夾權限壞了。刪掉 `%TEMP%\pytest-of-<使用者>`，或改用 `python -m pytest app/backend/tests -q --basetemp=.pytest_tmp`。 |
 | `npm run dev:mock` 在 Windows 失敗 | 請確認已拉到最新版（舊版用 `VITE_USE_MOCK=1` 語法，Windows 不支援；現在改用 `--mode mock`）。 |
