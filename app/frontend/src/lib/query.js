@@ -35,7 +35,7 @@ function leaf(field, cond, neg) {
   }
   if (cond && cond.range && field === 'v1_ts') {
     const r = cond.range, t = describeRange(r)
-    // dir：只有上界 = 比某時間早（前人研究）；只有下界 = 比某時間晚（後續發展）
+    // dir：只有上界 = 比某時間早（前人研究）；只有下界 = 比某時間晚（後續研究）
     const dir = (r.lt ?? r.lte) != null && (r.gt ?? r.gte) == null ? 'before' : (r.gt ?? r.gte) != null && (r.lt ?? r.lte) == null ? 'after' : null
     if (t) return { kind: 'time', neg, dir, text: pre + t }
   }
@@ -79,7 +79,7 @@ export const fmtMs =(ms) => (ms == null ? '' : Number(ms) < 100 ? `${Number(ms).
 
 /**
  * QueryInfo → 白話句。
- * purpose：reps（代表論文）／before（前人研究）／after（後續發展）；缺少時推斷，推斷不出就用通用句。
+ * purpose：reps（代表論文）／before（前人研究）／after（後續研究）；缺少時推斷，推斷不出就用通用句。
  * context（都可省略）：{ shown: 實際列出的篇數, rankBy: 'importance'|'similarity',
  *   importanceCoverage: 候選中有被引排名的比例（後端的 importance_coverage；0 時後端的重排退回相似度順序） }
  * 回傳 { purpose, tags, parts, text }；parts 是給元件逐段畫的片段：{ t } 文字、{ n } 數字、{ tags } 條件標籤。
@@ -104,7 +104,7 @@ export function describeQuery(query, purpose = null, context = {}) {
     const k = cap(query?.k)
     parts.push({ t: '在 ' }, { tags }, { t: ' 的 ' }, { n: eligible }, { t: ' 篇中，取最接近當年主題重心的 ' }, { n: k }, { t: ' 篇，' })
     // 候選都沒有被引排名時，後端照相似度排（rerank_by_importance 缺值排最後、同分依相似度），不能寫成依被引排名
-    parts.push({ t: ctx.rankBy === 'similarity' ? '依相似度排序' : ctx.importanceCoverage === 0 ? '依相似度排序（沒有被引排名資料）' : '再依被引排名排序' })
+    parts.push({ t: ctx.rankBy === 'similarity' ? '依相似度排序' : ctx.importanceCoverage === 0 ? '依相似度排序（無被引排名）' : '再依被引排名排序' })
     if (ctx.shown != null && k != null && ctx.shown < k) parts.push({ t: '，列出前 ' }, { n: ctx.shown }, { t: ' 篇' })
   } else {
     const k = cap(query?.requested_k ?? query?.k)

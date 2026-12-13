@@ -147,7 +147,7 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
 - LLM 端點：請求可選 `lang`；`/llm/shift` 可選 `prev_year`；所有回應帶 `model`、`source`（`live`／`cache`）。
 - LLM 錯誤碼（以 `app/backend/api/llm.py` 為準）：
   - `503 llm_unavailable`：無 key、key 無效、或離線且快取未命中。前端視為「這個功能在本次工作階段不可用」。
-  - `503 llm_rate_limited`（上游 429）、`503 llm_connection`（連線失敗或逾時）：暫時性錯誤，前端顯示「暫時失敗，請重試」並保留按鈕。
+  - `503 llm_rate_limited`（上游 429）、`503 llm_connection`（連線失敗或逾時）：暫時性錯誤，前端顯示「暫時失敗」並保留「重試」按鈕。
   - `502 llm_refused`、`502 llm_truncated`、`502 llm_invalid_output`、`502 llm_api_error`：本次產生失敗，前端同樣提供重試。
   - 前端只看 `detail === "llm_unavailable"` 決定是否隱藏功能，不看狀態碼（503 不一定代表離線）。
   - 逾時：單次請求 45 秒、SDK 自動重試 1 次（`app/backend/llm/service.py` 的 `API_TIMEOUT_S`、`API_MAX_RETRIES`）。
@@ -222,4 +222,5 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
 - 新的 `data-testid`：`era-strip`、`shift-explain`、`shift-explainer`、`ai-headline`、`ai-before`、`ai-after`、`compare`、`compare-result`、`lineage`、`draft-groups`、`coverage-chip`。
   - 另有：`year-count`、`shift-line`、`compare-go`、`query-line`、`query-tech`、`query-filter`、`enrich-note`、`lineage-node`、`lineage-<relation>`。
   - `ai-summary`、`query-inspector` 保留。
+  - 12/13 移除資料來源註記後，`coverage-chip`、`enrich-note`、`rank-coverage` 已不存在（`/openalex/coverage` 端點保留，前端不再呼叫）。介面用詞見 `docs/ui-glossary.md`。
 - `vite.config.js` 的代理目標可用 `API_TARGET` 改；兩份 playwright 設定的 webServer 指令都加了 `--bypass-lock`。

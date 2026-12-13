@@ -16,12 +16,12 @@ const segs = computed(() => props.eras.map((e, i) => {
     : `${e.from}–${String(e.to).slice(2)}`
   const vp = e.vs_prev
   const diff = vp ? [(vp.down ?? []).length ? '↓ ' + words(vp.down) : '', (vp.up ?? []).length ? '↑ ' + words(vp.up) : ''].filter(Boolean).join(' → ') : ''
-  const tip = `${e.from}–${e.to}：${words(e.label) || '—'}` + (diff ? `\n相對前一時期：${diff}` : '') + (props.eras.length > 1 ? '\n點一下：和相鄰時期比較' : '')
+  const tip = `${e.from}–${e.to}：${words(e.label) || '—'}` + (diff ? `\n相對前一時期：${diff}` : '') + (props.eras.length > 1 ? '\n點選以比較相鄰時期' : '')
   return { ...e, span, tip, width: (e.n / props.total) * 100 }
 }))
 </script>
 <template>
-  <div class="era-strip" data-testid="era-strip" role="group" aria-label="研究時期" :style="{ marginLeft: left + 'px', marginRight: right + 'px' }">
+  <div class="era-strip" data-testid="era-strip" role="group" aria-label="時期" :style="{ marginLeft: left + 'px', marginRight: right + 'px' }">
     <button v-for="(s, i) in segs" :key="s.from" type="button" class="era" :class="{ alt: i % 2 }" :style="{ width: s.width + '%' }"
             :title="s.tip" :aria-label="s.tip" @click="emit('pick', i)">
       <span class="era-y num">{{ s.span }}</span>

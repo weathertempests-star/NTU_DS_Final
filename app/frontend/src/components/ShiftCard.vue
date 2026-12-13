@@ -1,5 +1,5 @@
 <script setup>
-// AI 轉變卡：標題 + 「舊重心 → 新重心」兩欄 + 延續；每點的引用編號可 hover／點擊（契約 C2）
+// 轉向解讀卡：標題 + 「舊重心 → 新重心」兩欄 + 延續；每點的引用編號可 hover／點擊（契約 C2）
 import { computed } from 'vue'
 const props = defineProps({
   data: { type: Object, required: true }, // /llm/shift 的回應

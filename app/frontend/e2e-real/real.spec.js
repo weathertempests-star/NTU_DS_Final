@@ -5,7 +5,7 @@ async function shot(page, n, full = true) {
   await page.screenshot({ path: `e2e-real/screenshots/${n}.png`, fullPage: full })
 }
 
-// 走完整的 demo 路徑：cs.CL 2015／2019／2020／2013 的 AI 轉變卡、word2vec 兩種範圍的關係判讀、4 篇 related-work。
+// 走完整的 demo 路徑：cs.CL 2015／2019／2020／2013 的轉向解讀、word2vec 兩種範圍的關係判讀、4 篇 related-work。
 // DEMO_OFFLINE=0 跑一次就會把這些 LLM 快取補齊（約 0.2 美元）；DEMO_OFFLINE=1 再跑一次確認全部命中快取。
 async function aiCard(page, year) {
   if (year != null) {
@@ -22,12 +22,12 @@ async function aiCard(page, year) {
   await expect.poll(() => page.getByTestId('ai-summary').locator('.cite').count()).toBeGreaterThanOrEqual(2)
 }
 
-test('真實後端：cs.CL → 轉變卡 → word2vec → 縱向查詢 → LLM', async ({ page }) => {
+test('真實後端：cs.CL → 轉向解讀 → word2vec → 縱向查詢 → LLM', async ({ page }) => {
   test.setTimeout(600000)
   await page.goto('/')
   await expect(page.getByTestId('start-cs.CL')).toBeVisible()
-  await expect(page.getByTestId('start-cs.CL').getByTestId('coverage-chip')).toHaveText('含引用證據')
-  await expect(page.getByTestId('toggle-all')).toBeVisible() // 等「論文最多的領域」載入再截圖
+  await expect(page.locator('footer')).toHaveCount(0)
+  await expect(page.getByTestId('toggle-all')).toBeVisible() // 等「論文最多的類別」載入再截圖
   await shot(page, '01-home')
   await page.getByTestId('cat-input').fill('語言')
   await expect(page.getByTestId('cat-list')).toContainText('cs.CL')
@@ -38,7 +38,7 @@ test('真實後端：cs.CL → 轉變卡 → word2vec → 縱向查詢 → LLM',
   // 時間軸：預設選到倍數最大的完整年份（2015）；時期條、篇數標示、三級用詞
   await expect(page).toHaveURL(/timeline\/category\/cs\.CL\?year=2015/)
   await expect(page.getByTestId('era-strip')).toContainText('transformer')
-  await expect(page.getByTestId('year-count')).toContainText('2015 年新發表')
+  await expect(page.getByTestId('year-count')).toContainText('2015 年論文數')
   await expect(page.getByTestId('shift-line')).toContainText('明顯轉向')
   await expect(page.getByTestId('shift-line')).not.toContainText('×')
   await page.getByTestId('shift-explain').click()
@@ -79,7 +79,7 @@ test('真實後端：cs.CL → 轉變卡 → word2vec → 縱向查詢 → LLM',
   // 只看 cs.CL：引用證據、關係判讀、related-work（4 篇）
   await page.getByTestId('scope-cs.CL').click()
   await expect(page.getByTestId('col-before')).toContainText('From Frequency to Meaning')
-  await expect(page.getByTestId('col-after').getByText('引用了種子').first()).toBeVisible()
+  await expect(page.getByTestId('col-after').getByText('引用種子').first()).toBeVisible()
   await expect(page.getByTestId('col-before').getByText('被種子引用').first()).toBeVisible()
   await shot(page, '03-vertical-vector')
   await page.getByTestId('order-llm').click()
@@ -104,21 +104,21 @@ test('真實後端：cs.CL → 轉變卡 → word2vec → 縱向查詢 → LLM',
 })
 
 // demo 快取補齊：12/15 現場會點、但上面主路徑沒走到的 AI 功能（離線 DEMO_OFFLINE=1 時要全部命中快取）。
-// - 首頁三個「試試看」chip（後兩個會用 AI 解讀查詢）
+// - 首頁三個「範例」chip（後兩個會呼叫 AI 解析；chip 文字就是快取鍵，不能改）
 // - cs.CL 2014–2018、2022；cs.CV 2015、2021；首頁建議卡片帶到的年份（cs.LG 2017、stat.ML 2017）
 // - 以 Attention Is All You Need（row 858497）為種子：全 arXiv 與只看 cs.CL 的關係解讀、全 arXiv 前人研究前 4 篇的 related-work
 // 跑法與主路徑相同；第二次以後全部是快取，不會再計費。
-test('demo 快取：試試看 chip、轉變卡、建議卡片、Attention 種子', async ({ page }) => {
+test('demo 快取：範例 chip、轉向解讀、建議卡片、Attention 種子', async ({ page }) => {
   test.setTimeout(900000)
   page.setDefaultTimeout(120000) // 點不到（例如被遮住、按鈕不存在）時兩分鐘內失敗，不要卡到整個測試逾時
   const chip = (name) => page.locator('.hero .chip', { hasText: name })
 
-  // 試試看 1：cs.CL（直接對到類別，不呼叫 LLM）
+  // 範例 1：cs.CL（直接對到類別，不呼叫 LLM）
   await page.goto('/')
   await chip('cs.CL').click()
   await expect(page.getByTestId('cat-list')).toContainText('cs.CL')
 
-  // 試試看 2：電腦視覺 → AI 解讀查詢 → cs.CV（落在 2015）。建議清單會蓋住下面的 chip，先清空搜尋框
+  // 範例 2：電腦視覺 → AI 解析 → cs.CV（落在 2015）。建議清單會蓋住下面的 chip，先清空搜尋框
   await page.getByTestId('cat-input').fill('')
   await chip('電腦視覺').click()
   await page.getByTestId('nl-go').click()
@@ -127,7 +127,7 @@ test('demo 快取：試試看 chip、轉變卡、建議卡片、Attention 種子
   await aiCard(page, null)
   await aiCard(page, 2021)
 
-  // 試試看 3：句子 → cs.CL 2018–2022（範圍內倍數最大的 2020）
+  // 範例 3：句子 → cs.CL 2018–2022（範圍內倍數最大的 2020）
   await page.goto('/')
   await chip('2018 到 2022 年自然語言處理的轉變').click()
   await page.getByTestId('nl-go').click()
@@ -141,7 +141,7 @@ test('demo 快取：試試看 chip、轉變卡、建議卡片、Attention 種子
   await aiCard(page, null)
   for (const y of [2015, 2016, 2017]) await aiCard(page, y)
 
-  // 首頁建議卡片：每張帶到的年份都要有 AI 解讀
+  // 首頁建議起點：每張卡片帶到的年份都要有轉向解讀
   for (const [label, year] of [['cs.CL', 2015], ['cs.CV', 2015], ['cs.LG', 2017], ['stat.ML', 2017]]) {
     await page.goto('/')
     await page.getByTestId(`start-${label}`).click()

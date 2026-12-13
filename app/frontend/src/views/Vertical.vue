@@ -23,7 +23,6 @@ const onlyEvidence = ref(false)
 const relOn = ref(false)
 const rel = ref({}) // row -> { relation, reason }
 const relState = ref('idle') // idle | loading | done | unavailable（離線且沒有快取）| error（暫時失敗，可重試）
-const relMeta = ref(null)
 const picked = ref([])
 const draft = ref(null)
 const draftState = ref('idle') // idle | loading | done | unavailable | error
@@ -32,21 +31,19 @@ const copied = ref(false)
 const hot = ref(null)
 const flash = ref(null)
 const absOpen = ref(false)
-const enrichState = ref('idle') // idle | loading | done
-const enrichFilled = ref(0)
 let enrichToken = 0
 
 const trail = computed(() => (route.query.trail ? String(route.query.trail).split(',').filter(Boolean) : []))
 const REL = {
   method_precursor: { label: '方法前身', color: 'var(--rel-precursor)', hint: '種子的方法直接建立在它之上' },
-  same_problem: { label: '同問題・不同方法', color: 'var(--rel-same)', hint: '處理同一個問題，但做法不同' },
+  same_problem: { label: '同問題・不同方法', color: 'var(--rel-same)', hint: '同一問題，做法不同' },
   extension: { label: '延伸／應用', color: 'var(--rel-ext)', hint: '延伸或應用了種子的方法' },
-  lexical_only: { label: '只是字面相似', color: 'var(--rel-lex)', hint: '標題用詞接近，但內容關聯不大' },
+  lexical_only: { label: '字面相似', color: 'var(--rel-lex)', hint: '標題用詞接近，內容關聯不大' },
 }
 const RANK = { method_precursor: 0, extension: 1, same_problem: 2, lexical_only: 3 }
 const COLS = [
-  { key: 'before', title: '前人研究', sub: '比種子更早上傳的相關論文', empty: '找不到更早的相關論文。' },
-  { key: 'after', title: '後續發展', sub: '比種子更晚上傳的相關論文', empty: '找不到更晚的相關論文。' },
+  { key: 'before', title: '前人研究', empty: '沒有更早的相似論文。' },
+  { key: 'after', title: '後續研究', empty: '沒有更晚的相似論文。' },
 ]
 
 const hasEv = (r) => !!(r.evidence && (r.evidence.cites_seed || r.evidence.cited_by_seed))
@@ -63,7 +60,6 @@ const relCounts = computed(() => {
   return c
 })
 const allResults = computed(() => (data.value ? [...data.value.before.results, ...data.value.after.results] : []))
-const pickedPapers = computed(() => picked.value.map((r) => allResults.value.find((x) => x.row === r)).filter(Boolean))
 
 async function load(keep = false) {
   if (keep) refreshing.value = true; else state.value = 'loading'
@@ -80,7 +76,7 @@ async function load(keep = false) {
   refreshing.value = false
 }
 // 補抓引用資料（契約 C3）：沒有 OpenAlex 紀錄的列（種子沒有時全部重算證據）即時查，
-// 把重要程度標章與引用證據合併回畫面。失敗或離線時靜默，畫面維持原樣。
+// 把重要程度標章與引用證據合併回畫面，不另外顯示狀態。失敗或離線時靜默，畫面維持原樣。
 const noData = (imp) => !imp || imp.source === 'none'
 async function enrich() {
   const token = ++enrichToken
@@ -88,24 +84,19 @@ async function enrich() {
   const results = [...d.before.results, ...d.after.results]
   const seedMissing = noData(d.seed.importance)
   const rows = [...new Set([...(seedMissing ? [d.seed.row] : []), ...results.filter((r) => seedMissing || noData(r.importance)).map((r) => r.row)])].slice(0, 60)
-  enrichFilled.value = 0
-  if (!rows.length) { enrichState.value = 'idle'; return }
-  enrichState.value = 'loading'
+  if (!rows.length) return
   try {
     const e = await api.enrich(rows, d.seed.row)
     if (token !== enrichToken) return // 已換範圍或重新載入
-    let filled = 0
     const imp = e.importance || {}, ev = e.evidence || {}
     if (imp[d.seed.row] && !noData(imp[d.seed.row])) d.seed.importance = imp[d.seed.row]
     for (const r of results) {
       const ni = imp[r.row]
-      if (ni && !noData(ni)) { if (noData(r.importance)) filled++; r.importance = ni }
+      if (ni && !noData(ni)) r.importance = ni
       const ne = ev[r.row]
       if (ne) r.evidence = { cites_seed: ne.cites_seed ?? r.evidence?.cites_seed ?? null, cited_by_seed: ne.cited_by_seed ?? r.evidence?.cited_by_seed ?? null }
     }
-    enrichFilled.value = filled
-    enrichState.value = 'done'
-  } catch (err) { if (token === enrichToken) enrichState.value = 'idle' }
+  } catch (err) { /* 補抓失敗不影響瀏覽 */ }
 }
 async function toggleRel() {
   if (relOn.value) { relOn.value = false; return }
@@ -115,7 +106,7 @@ async function toggleRel() {
   try {
     const r = await api.relations(data.value.seed.row, allResults.value.map((x) => x.row))
     rel.value = Object.fromEntries(r.results.map((x) => [x.row, x]))
-    relMeta.value = r; relState.value = 'done'
+    relState.value = 'done'
   } catch (e) { relState.value = llmState(e); relOn.value = false }
 }
 function reseed(r) {
@@ -128,7 +119,7 @@ function jump(row) {
     flash.value = row; setTimeout(() => (flash.value = null), 1300)
   })
 }
-// 從脈絡圖點選：那篇被「只看有引用證據的」藏起來時先取消篩選，再捲過去
+// 從脈絡圖點選：那篇被「只看有引用證據」藏起來時先取消篩選，再捲過去
 function pickFromMap(row) {
   const r = allResults.value.find((x) => x.row === row)
   if (onlyEvidence.value && r && !hasEv(r)) onlyEvidence.value = false
@@ -153,13 +144,13 @@ watch(scope, () => load(true))
 onMounted(() => load())
 </script>
 <template>
-  <div v-if="state === 'error'" class="card state"><b>載入這篇論文失敗</b>論文編號可能不存在，或後端沒有啟動。
+  <div v-if="state === 'error'" class="card state"><b>論文載入失敗</b>編號不存在或後端未啟動。
     <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" @click="load()">重試</button><router-link to="/" class="btn quiet">回首頁</router-link></div>
   </div>
   <div v-else-if="state === 'loading'" class="stack"><div class="sk" style="height:170px"></div><div class="sk" style="height:150px"></div><div class="cols"><div class="sk" style="height:400px"></div><div class="sk" style="height:400px"></div></div></div>
   <div v-else class="stack">
-    <nav v-if="trail.length" class="trail" data-testid="breadcrumb" aria-label="走過的種子">
-      <span class="mute small">走過的路：</span>
+    <nav v-if="trail.length" class="trail" data-testid="breadcrumb" aria-label="種子路徑">
+      <span class="mute small">路徑：</span>
       <template v-for="t in trail" :key="t"><router-link :to="`/vertical/${t}`" class="chip" :title="titleOf(t)">{{ titleOf(t) }}</router-link><span class="mute">→</span></template>
       <span class="chip accent">目前</span>
     </nav>
@@ -175,13 +166,13 @@ onMounted(() => load())
       <div class="row" style="margin-top:10px">
         <ImportanceBadge :importance="data.seed.importance" />
         <button v-if="(data.seed.abstract || '').length > 260" class="btn quiet sm" type="button" @click="absOpen = !absOpen">{{ absOpen ? '收合摘要' : '展開摘要' }}</button>
-        <a :href="arxivUrl(data.seed.arxiv_id)" target="_blank" rel="noopener" class="btn quiet sm">在 arXiv 開啟 ↗</a>
+        <a :href="arxivUrl(data.seed.arxiv_id)" target="_blank" rel="noopener" class="btn quiet sm">arXiv ↗</a>
       </div>
     </section>
 
     <section class="card">
       <div class="spread" style="margin-bottom:6px">
-        <h3>這篇論文在時間上的位置</h3>
+        <h3>時間分布</h3>
         <span class="mute small num">前 {{ data.before.results.length }} 篇・後 {{ data.after.results.length }} 篇</span>
       </div>
       <TimeAxis :seed="data.seed" :before="data.before.results" :after="data.after.results" :hot="hot" @hover="hot = $event" @pick="jump" />
@@ -189,31 +180,27 @@ onMounted(() => load())
 
     <section class="toolbar card" :aria-busy="refreshing">
       <div class="row">
-        <span class="mute small">搜尋範圍</span>
-        <div class="seg" role="group" aria-label="搜尋範圍" data-testid="scope">
+        <span class="mute small">範圍</span>
+        <div class="seg" role="group" aria-label="範圍" data-testid="scope">
           <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'" data-testid="scope-all">全 arXiv</button>
           <button v-for="l in data.seed.labels.slice(0, 3)" :key="l" type="button" :aria-pressed="scope === l" @click="scope = l" :data-testid="`scope-${l}`">只看 {{ l }}</button>
         </div>
         <span v-if="refreshing" class="mute small">更新中<span class="dots"></span></span>
-        <span v-else-if="enrichState === 'loading'" class="mute small" data-testid="enrich-note">補抓引用資料中<span class="dots"></span></span>
-        <span v-else-if="enrichState === 'done' && enrichFilled" class="mute small" data-testid="enrich-note" title="這些論文原本沒有 OpenAlex 資料，剛剛即時查詢補上">已即時補上 {{ enrichFilled }} 篇的引用資料</span>
       </div>
       <div class="row">
-        <label class="check"><input type="checkbox" v-model="onlyEvidence" data-testid="only-evidence" /> 只看有引用證據的</label>
+        <label class="check"><input type="checkbox" v-model="onlyEvidence" data-testid="only-evidence" /> 只看有引用證據</label>
         <button class="btn" :class="relOn ? 'ai' : 'ghost'" type="button" :aria-pressed="relOn" :disabled="relState === 'loading' || relState === 'unavailable'" @click="toggleRel" data-testid="order-llm">
-          <svg width="13" height="13" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M7 0l1.6 4.4L13 6l-4.4 1.6L7 12 5.4 7.6 1 6l4.4-1.6z"/></svg>
-          <span v-if="relState === 'loading'">AI 解讀中（{{ allResults.length }} 篇）<span class="dots"></span></span>
-          <span v-else-if="relOn">已依 AI 解讀的關係排序</span>
-          <span v-else-if="relState === 'error'">重試 AI 解讀關係</span>
-          <span v-else>AI 解讀關係</span>
+          <span v-if="relState === 'loading'">判讀中（{{ allResults.length }} 篇）<span class="dots"></span></span>
+          <span v-else-if="relOn">已依關係排序</span>
+          <span v-else-if="relState === 'error'">重試判讀</span>
+          <span v-else>AI 判讀關係</span>
         </button>
       </div>
     </section>
-    <div v-if="relState === 'unavailable'" class="mute small" data-testid="rel-off">AI 解讀目前無法使用（離線模式且沒有快取）。向量搜尋與引用證據不受影響。</div>
-    <div v-if="relState === 'error'" class="mute small" data-testid="rel-retry">{{ AI.retry }}（再按一次「AI 解讀關係」）。</div>
+    <div v-if="relState === 'unavailable'" class="mute small" data-testid="rel-off">AI 判讀無法使用（離線且無快取）。</div>
+    <div v-if="relState === 'error'" class="mute small" data-testid="rel-retry">AI 判讀{{ AI.failed }}。</div>
     <div v-if="relOn && relState === 'done'" class="row legend" data-testid="rel-legend">
       <span v-for="(v, k) in REL" :key="k" class="row" style="gap:6px" :title="v.hint"><span class="reltag" :style="{ background: v.color }">{{ v.label }}</span><span class="mute small num">{{ relCounts[k] ?? 0 }}</span></span>
-      <span class="mute small">・AI 生成，請核對原文・{{ relMeta?.model }}</span>
     </div>
     <LineageMap v-if="relOn && relState === 'done'" :seed="data.seed" :papers="allResults" :rel="rel" :hot="hot" @hover="hot = $event" @pick="pickFromMap" />
 
@@ -222,7 +209,6 @@ onMounted(() => load())
         <header class="colhead" :class="col.key">
           <div>
             <h2>{{ col.key === 'before' ? '←' : '' }} {{ col.title }} {{ col.key === 'after' ? '→' : '' }}</h2>
-            <div class="mute small">{{ col.sub }}</div>
           </div>
           <div class="mute small num" style="text-align:right">{{ evCount(col.key) }} 篇有引用證據</div>
         </header>
@@ -234,18 +220,18 @@ onMounted(() => load())
             <span class="rank">{{ i + 1 }}</span>
             <div style="min-width:0;flex:1">
               <div class="row" style="align-items:flex-start;flex-wrap:nowrap;justify-content:space-between">
-                <a href="#" class="paper-title" @click.prevent="reseed(r)" :title="'以這篇為新的種子'">{{ r.title }}</a>
-                <label class="pick" :title="'選取後可產生 related work 草稿'"><input type="checkbox" :value="r.row" v-model="picked" :data-testid="`pick-${r.row}`" /><span>{{ picked.includes(r.row) ? '已選' : '選取' }}</span></label>
+                <a href="#" class="paper-title" @click.prevent="reseed(r)" title="設為種子">{{ r.title }}</a>
+                <label class="pick" title="選取以草擬 related work"><input type="checkbox" :value="r.row" v-model="picked" :data-testid="`pick-${r.row}`" /><span>{{ picked.includes(r.row) ? '已選' : '選取' }}</span></label>
               </div>
               <div class="paper-meta">{{ authorsShort(r.authors) }}・{{ r.v1 }}・<b>{{ gap(r.v1_ts, data.seed.v1_ts) }}</b></div>
               <div class="paper-foot">
-                <span v-if="r.evidence?.cited_by_seed" class="chip good" title="OpenAlex 的引用資料顯示種子論文引用了這篇">✓ 被種子引用</span>
-                <span v-if="r.evidence?.cites_seed" class="chip good" title="OpenAlex 的引用資料顯示這篇引用了種子論文">✓ 引用了種子</span>
-                <span v-if="!hasEv(r)" class="chip plain" title="沒有找到引用關係；只知道標題語意相近">僅標題相似</span>
+                <span v-if="r.evidence?.cited_by_seed" class="chip good" title="種子引用了這篇">✓ 被種子引用</span>
+                <span v-if="r.evidence?.cites_seed" class="chip good" title="這篇引用了種子">✓ 引用種子</span>
+                <span v-if="!hasEv(r)" class="chip plain" title="與種子之間沒有引用關係，只有標題相似">無引用證據</span>
                 <span class="simbar"><i><b :style="{ width: Math.round(Math.max(0, Math.min(1, r.similarity)) * 100) + '%' }"></b></i>相似度 {{ r.similarity.toFixed(2) }}</span>
                 <ImportanceBadge :importance="r.importance" />
                 <span class="acts"><a :href="arxivUrl(r.arxiv_id)" target="_blank" rel="noopener" class="small">arXiv ↗</a>
-                  <button class="btn ghost sm" type="button" @click="reseed(r)" data-testid="reseed">以此為種子 →</button></span>
+                  <button class="btn ghost sm" type="button" @click="reseed(r)" data-testid="reseed">設為種子 →</button></span>
               </div>
               <div v-if="relOn && rel[r.row]" class="reason">
                 <span class="reltag" :style="{ background: REL[rel[r.row].relation]?.color }">{{ REL[rel[r.row].relation]?.label ?? rel[r.row].relation }}</span>
@@ -255,9 +241,9 @@ onMounted(() => load())
           </div>
         </article>
         <div v-if="!view(col.key).length" class="card state">
-          <b>{{ onlyEvidence && data[col.key].results.length ? '這一側沒有帶引用證據的結果' : col.empty }}</b>
-          <span v-if="onlyEvidence && data[col.key].results.length">取消「只看有引用證據的」可以看到 {{ data[col.key].results.length }} 篇標題相似的論文。</span>
-          <span v-else-if="scope !== 'all'">試試把搜尋範圍改成「全 arXiv」。</span>
+          <b>{{ onlyEvidence && data[col.key].results.length ? '沒有帶引用證據的論文' : col.empty }}</b>
+          <span v-if="onlyEvidence && data[col.key].results.length">取消「只看有引用證據」可看其餘 {{ data[col.key].results.length }} 篇。</span>
+          <span v-else-if="scope !== 'all'">可改用「全 arXiv」範圍。</span>
         </div>
       </section>
     </div>
@@ -274,16 +260,16 @@ onMounted(() => load())
   <transition name="slide">
     <aside v-if="drawer" class="drawer" role="dialog" aria-label="related work 草稿" data-testid="drawer">
       <div class="drawer-head spread">
-        <div><div class="ai-head">AI 草稿</div><h2>Related work 段落</h2></div>
+        <h2>Related work 草稿</h2>
         <button class="icon-btn" type="button" aria-label="關閉" @click="drawer = false" data-testid="drawer-close">✕</button>
       </div>
       <div class="drawer-body stack">
         <div v-if="draftState === 'loading'" class="stack" aria-live="polite">
-          <div class="mute">Claude 正在根據 {{ picked.length }} 篇摘要撰寫<span class="dots"></span></div>
+          <div class="mute">草擬中（{{ picked.length }} 篇摘要）<span class="dots"></span></div>
           <div v-for="i in 6" :key="i" class="sk" :style="{ height: '14px', width: i === 6 ? '60%' : '100%' }"></div>
         </div>
-        <div v-else-if="draftState === 'unavailable'" class="state"><b>AI 草擬目前無法使用</b>離線模式下只能重播已經產生過的草稿。</div>
-        <div v-else-if="draftState === 'error'" class="state" data-testid="draft-retry"><b>{{ AI.retry }}</b><button class="btn" style="margin-top:8px" @click="makeDraft">重試</button></div>
+        <div v-else-if="draftState === 'unavailable'" class="state"><b>AI 草擬無法使用</b>離線且無快取。</div>
+        <div v-else-if="draftState === 'error'" class="state" data-testid="draft-retry"><b>{{ AI.failed }}</b><button class="btn" style="margin-top:8px" @click="makeDraft">重試</button></div>
         <div v-else-if="draft" data-testid="draft" class="stack">
           <div v-if="draftGroups.length" class="groups" data-testid="draft-groups">
             <div class="eyebrow" style="margin-bottom:6px">分組大綱</div>
@@ -301,11 +287,9 @@ onMounted(() => load())
             <ol class="refs"><li v-for="r in draft.references" :key="r.n" :class="{ on: hot === r.row }"><span class="cite">{{ r.n }}</span><span>{{ detex(r.citation) }}</span></li></ol>
           </div>
           <div class="row">
-            <button class="btn" type="button" @click="copyDraft" data-testid="copy">{{ copied ? '已複製 ✓' : '複製段落與文獻' }}</button>
-            <span class="mute small">{{ draft.model }}・AI 生成草稿，內容只根據摘要，請核對原文後再使用。</span>
+            <button class="btn" type="button" @click="copyDraft" data-testid="copy">{{ copied ? '已複製' : '複製草稿' }}</button>
           </div>
         </div>
-        <div v-if="pickedPapers.length" class="mute small">依據的論文：{{ pickedPapers.map((p) => p.title).join('；') }}</div>
       </div>
     </aside>
   </transition>

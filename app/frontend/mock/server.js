@@ -110,12 +110,7 @@ export function handle(method, url, body) {
     const groups = [{ name: '詞向量方法', cites: range(0, half) }, { name: '後續延伸與應用', cites: range(half, n) }].filter((g) => g.cites.length)
     return ok({ paragraph: '詞向量方法 [1] 被後續研究延伸 [2]。（mock 草稿）', groups, references: body.rows.map((row, i) => ({ n: i + 1, row, citation: `${PAPERS[row]?.authors}. ${PAPERS[row]?.title}. arXiv:${PAPERS[row]?.arxiv_id}` })), model: 'mock', source: 'live' })
   }
-  // 契約 C3：OpenAlex 覆蓋率（未知類別略過）與即時補抓
-  if (p === '/openalex/coverage') {
-    const COV = { 'cs.CL': [52000, 52000, 51800], 'cs.CV': [90000, 56700, 56100], 'cs.LG': [120000, 0, 0] }
-    const labels = (q.get('labels') || '').split(',').filter((l) => COV[l])
-    return ok({ labels: Object.fromEntries(labels.map((l) => { const [total, fetched, okN] = COV[l]; return [l, { total, fetched, ok: okN, coverage: fetched / total }] })) })
-  }
+  // 契約 C3：OpenAlex 即時補抓（/openalex/coverage 前端已不呼叫，不 mock）
   if (p === '/openalex/enrich' && method === 'POST') {
     const rows = body?.rows || []
     if (!rows.length || rows.length > 60) return { status: 422, json: { detail: 'rows must contain 1-60 items' } }
