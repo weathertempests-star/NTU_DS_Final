@@ -1,12 +1,14 @@
 """Build the 12/15 Part II-D presentation deck (python-pptx).
 
-Usage:  <python with python-pptx> presentation/build_deck.py
+Usage:  <python with python-pptx> presentation/build_deck.py   (rebuild steps: top of working-plan.md)
 Output: presentation/DS-Final-PartD-Presentation.pptx
+Crops:  regenerated on every build from presentation/assets/source_*.png (see CROPS)
 Style contract and source map: presentation/working-plan.md
 """
 import copy
 from pathlib import Path
 
+from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE, PP_PLACEHOLDER
@@ -35,6 +37,19 @@ WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 WARN = RGBColor(0xD5, 0x5E, 0x00)
 
 SLIDE_W, SLIDE_H = Inches(13.333), Inches(7.5)
+
+# Screenshot crops: output file -> (source copy in assets/, pixel box left, top, right, bottom).
+# Sources are copies of app/frontend/e2e-real/screenshots/ at commit f16b037 (2026-12-13, new UI wording).
+CROPS = {
+    "timeline_chart_2013.png": ("source_02-timeline-2013.png", (44, 180, 1236, 746)),    # chart card
+    "ai_card_2013.png": ("source_02-timeline-2013.png", (716, 764, 1236, 1090)),         # 轉向解讀 card
+    "lineage_map_word2vec.png": ("source_03a-vertical-all-llm.png", (40, 740, 1240, 1530)),  # 脈絡圖 card
+}
+
+
+def make_crops():
+    for out, (src, box) in CROPS.items():
+        Image.open(ASSETS / src).convert("RGB").crop(box).save(ASSETS / out)
 
 
 # ---------- low-level helpers ----------
@@ -254,6 +269,9 @@ def s01_title(prs):
     tb(s, 1.0, 3.0, 11.3, 1.2, ["See when a research field turned — then trace one paper backward and forward"],
        size=26, color=TEXT)
     tb(s, 1.0, 4.35, 11.3, 0.5, ["Filtered vector search over 2,138,591 arXiv paper titles"], size=22, color=SECOND)
+    # Speaker names are not in any source: placeholder in its own text box, fill in before presenting.
+    who = tb(s, 1.0, 5.35, 11.3, 0.5, ["Presenter: [Name]"], size=20, color=TEXT)
+    who.name = "Presenter placeholder"
     tb(s, 1.0, 5.9, 11.3, 0.5, ["Final presentation · 2026-12-15"], size=20, color=SECOND)
     return s
 
@@ -293,16 +311,16 @@ def s03_needs(prs):
          "Per-year paper counts + shift level (major / moderate / stable) + era labels from title terms",
          "Timeline"],
         ["N2  Find the papers that define a year",
-         "20 papers nearest the year's topic centroid, re-ranked by citation percentile (OpenAlex counts, same year & category)",
+         "20 papers nearest the year's topic centroid, re-ranked by citation rank within the same year & category (OpenAlex counts)",
          "Representative papers"],
         ["N3  Trace back and forward from one paper",
-         "Seed title vector + date filter: first upload earlier / later than the seed; all arXiv or same field",
-         "Before / After columns"],
+         "Seed title vector + date filter: first upload earlier / later than the seed; all arXiv or same category",
+         "Earlier / later work"],
         ["N4  Trust what the tool says",
-         "Plain-language query line + filter JSON; AI cards and relation tags cite specific papers",
-         "Query line, AI card"],
+         "Plain-language query line + technical details (filter JSON); every AI point cites a paper [n]",
+         "Query line, shift interpretation"],
     ]
-    table(s, 0.6, 1.75, [3.45, 6.0, 2.68], rows, size=19, row_h=0.95)
+    table(s, 0.6, 1.75, [3.45, 6.0, 2.68], rows, size=19, row_h=0.9)
     tb(s, 0.6, 6.55, 12.1, 0.45,
        ["Needs come from our design persona (wiki §04), not from a user study — see Limitations."],
        size=18, color=SECOND)
@@ -367,14 +385,14 @@ def s05_shift(prs):
 
 
 def s06_demo(prs):
-    s = new_slide(prs, "Live demo · ~3 min", "Live demo: cs.CL → 2013 → word2vec → before / after")
+    s = new_slide(prs, "Live demo · ~2 min", "Live demo: cs.CL → 2013 → word2vec → before / after")
     rows = [["", "Do", "Watch for"],
-            ["1", "Home → cs.CL", "“citation evidence” badge; 38,147 papers, 1994–2022"],
-            ["2", "Read the timeline", "Major turns 2015, 2019, 2020, 2021; era strip; “How is this computed?” card"],
-            ["3", "Click 2013", "333 new papers; query line with filter + latency; AI card 2012 → 2013 with cited points"],
-            ["4", "word2vec as seed", "Before / after over all arXiv; lineage map: predecessors → seed → extensions"],
-            ["5", "Select 4 papers", "Related-work draft with a 3-group outline and numbered citations"]]
-    table(s, 0.6, 1.75, [0.55, 2.55, 6.0], rows, size=19, row_h=0.78, first_col_bold=True)
+            ["1", "Search “cs.CL”, Enter", "Opens at 2015; 38,147 papers, 1994–2022"],
+            ["2", "Read the timeline", "Major turns 2015, 2019, 2020, 2021; era strip; “Calculation method” card"],
+            ["3", "Click 2013, run AI shift reading", "333 papers; query line with filter + time; each 2012 → 2013 point cites a paper"],
+            ["4", "word2vec → earlier / later work", "All arXiv; technical details; AI relation tags → lineage map"],
+            ["5", "cs.CL only, tag again; tick top 4 earlier", "AI-drafted related work: 3-group outline, numbered citations"]]
+    table(s, 0.6, 1.75, [0.55, 3.15, 5.4], rows, size=19, row_h=0.78, first_col_bold=True)
     rect(s, 9.95, 1.75, 2.78, 3.6, fill=TINT, border=BORDER, anchor=MSO_ANCHOR.TOP, margin=0.15,
          paras=[[("If live fails", {"bold": True, "color": ACCENT, "size": 20})],
                 "Offline replay: cached citations and AI output, no network (DEMO_OFFLINE=1)",
@@ -391,9 +409,9 @@ def s07_cp1(prs):
        [[("▲ Major turns: ", B), ("2015, 2019, 2020, 2021", {})],
         [("Eras: ", B), ("≤2014 grammars · statistical | 2015–18 recurrent neural · deep | 2019–22 language models · transformer", {})]],
        size=18)
-    tb(s, 8.95, 4.5, 3.78, 2.2,
-       [[("AI card, 2012 → 2013: ", B), ("“From lexical resources to large-scale word vectors” (translated)", {})],
-        "Every point cites a paper [n] from that year."],
+    tb(s, 8.95, 4.25, 3.78, 2.5,
+       [[("AI shift reading, 2012 → 2013: ", B), ("“From lexical resources to large-scale word vectors” (translated)", {})],
+        "Each point cites a paper [n]; click a number to jump to it."],
        size=18)
     tb(s, 0.6, 6.92, 10.0, 0.4, ["Screenshots: real backend, 2026-12-13 (UI in Traditional Chinese)."], size=18, color=SECOND)
     return s
@@ -407,15 +425,15 @@ def s08_cp2(prs):
        [[("Seed: ", B), ("Efficient Estimation of Word Representations in Vector Space (Mikolov et al., 2013)", {})]],
        size=18)
     rows = [["Column", "Eligible", "Time*"],
-            ["Before", "814,595", "161–348 ms"],
-            ["After", "1,323,995", "86–170 ms"]]
+            ["Earlier", "814,595", "433 ms"],
+            ["Later", "1,323,995", "289 ms"]]
     table(s, x, 3.05, [1.2, 1.65, 1.73], rows, size=18, row_h=0.48)
     tb(s, x, 4.65, 4.6, 2.2,
-       [[("AI relation tags: ", B), ("3 method predecessors · 7 extensions · 6 same problem", {})],
-        "4 title-only look-alikes are left out of the map.",
+       [[("AI relation tags: ", B), ("3\u00a0method predecessors · 7\u00a0extensions\u00a0/\u00a0applications · 6\u00a0same problem", {})],
+        "4 literal look-alikes are left out of the map.",
         [("Scope: ", B), ("all arXiv, top 10 per column", {})]],
        size=18)
-    tb(s, 0.6, 6.92, 10.0, 0.4, ["Screenshot: real backend, 2026-12-13.  *Range over two recorded runs."],
+    tb(s, 0.6, 6.92, 11.2, 0.4, ["Screenshot: real backend, 2026-12-13.  *This one run; times vary across runs (slide 10)."],
        size=18, color=SECOND)
     return s
 
@@ -452,11 +470,11 @@ def s09_finding(prs):
 
 def s10_speed(prs):
     s = new_slide(prs, "Feasibility & evidence", "Each click runs filtered searches over 2.1M titles")
-    tb(s, 0.6, 1.65, 6.4, 0.45, ["Measured in the app (exact engine, 2 runs)"], size=20, color=ACCENT, bold=True)
+    tb(s, 0.6, 1.65, 6.4, 0.45, ["Measured in the app (exact engine, 3 runs)"], size=20, color=ACCENT, bold=True)
     rows = [["Query", "Eligible", "Time"],
-            ["cs.CL 2013 key papers", "333", "1.8–2.8 ms"],
-            ["Before word2vec", "814,595", "161–348 ms"],
-            ["After word2vec", "1,323,995", "86–170 ms"]]
+            ["cs.CL 2013 key papers", "333", "1.8–5.0 ms"],
+            ["Earlier than word2vec", "814,595", "161–433 ms"],
+            ["Later than word2vec", "1,323,995", "86–289 ms"]]
     table(s, 0.6, 2.12, [3.05, 1.65, 1.7], rows, size=18, row_h=0.47)
     tb(s, 0.6, 4.15, 6.4, 0.45, ["Part C benchmark (course queries: 1,000, k = 10)"], size=20, color=ACCENT, bold=True)
     rows2 = [["Method", "Recall@10", "Mean"],
@@ -465,15 +483,15 @@ def s10_speed(prs):
              ["Our FilterRouter", "1.0000", "1.22 ms"]]
     table(s, 0.6, 4.62, [3.05, 1.65, 1.7], rows2, size=18, row_h=0.47)
     tb(s, 0.6, 6.55, 6.5, 0.4, ["Next: plug FilterRouter into the app."], size=18, color=SECOND)
-    rect(s, 7.35, 1.65, 5.38, 4.75, fill=WHITE, border=BORDER, anchor=MSO_ANCHOR.TOP, margin=0.18,
-         paras=[[("Evidence the user can check", {"bold": True, "color": ACCENT, "size": 20})],
-                [("Citations: ", B), ("OpenAlex lookup for all 2,138,591 papers via the free per-DOI endpoint; "
-                                       "2 not found, 0 errors, $0", {})],
-                [("Percentile ", B), ("shown only if its year × category group is ≥ 90% fetched", {})],
-                [("AI (claude-opus-5-5): ", B), ("schema-checked JSON; “before” may cite only last year’s papers, "
-                                                  "“after” only this year’s", {})],
-                [("Cached ", B), ("→ the demo replays offline", {})]],
-         size=18, space_after=9)
+    rect(s, 7.35, 1.65, 5.38, 5.15, fill=WHITE, border=BORDER, anchor=MSO_ANCHOR.TOP, margin=0.18,
+         paras=[[("On screen, the user can check", {"bold": True, "color": ACCENT, "size": 20})],
+                [("Query: ", B), ("plain-language line + technical details (filter JSON, k, engine, time)", {})],
+                [("Sources: ", B), ("citation badges, seed-citation evidence; every AI point cites a paper [n]", {})],
+                [("Behind it (not labeled on screen)", {"bold": True, "color": ACCENT, "size": 20})],
+                [("Citations: ", B), ("OpenAlex lookup of all 2,138,591 papers; 2 not found, 0 errors, $0", {})],
+                [("Citation rank ", B), ("shown only if ≥ 90% of its year × category is fetched", {})],
+                [("AI: ", B), ("claude-opus-5-5, schema-checked JSON; cached → offline demo", {})]],
+         size=18, space_after=7)
     return s
 
 
@@ -488,10 +506,10 @@ def s11_limits(prs):
              "Flag composition changes"],
             ["Titles only → literal matches",
              "“Attention Is All You Need” → “A Random Attention Model” (econ.EM, 0.648)",
-             "Same-field scope; AI tags title-only matches"],
+             "Same-category scope; AI tags literal look-alikes"],
             ["Term noise",
              "Bigrams cut trigrams (“recurrent neural”); terms with digits dropped (word2vec, gpt-3)",
-             "UI labels terms as a statistical signal"],
+             "UI notes the terms may be noisy"],
             ["Not built / not evaluated",
              "Author timeline designed, not implemented; no user study yet",
              "Author view; 2-rater P@5 relevance study"]]
@@ -524,15 +542,17 @@ def s13_refs(prs):
         "EMNLP-IJCNLP. (Title vectors: all-MiniLM-L6-v2, 384-d, course dataset.)",
         "Mikolov, T., Chen, K., Corrado, G., & Dean, J. (2013). Efficient estimation of word representations in "
         "vector space. arXiv:1301.3781. (Demo seed.)",
-        "AI cards and relation tags: Anthropic Claude, model claude-opus-5-5, cached responses.",
+        "AI shift reading, relation tags and related-work draft: Anthropic Claude, model claude-opus-5-5, cached responses.",
         "Project evidence: wiki §04, §07, §08; reports/2026-12-11-shift-metric-evaluation.md; "
-        "OpenAlex crawl log (2026-12-12); app screenshots app/frontend/e2e-real/screenshots (2026-12-12, 2026-12-13).",
+        "OpenAlex crawl log (Dec 12).",
+        "App screenshots: app/frontend/e2e-real/screenshots (Dec 13, 2026); query times from three runs on Dec 12–13.",
     ]
     tb(s, 0.6, 1.7, 12.1, 5.2, refs, size=18, space_after=9, line_spacing=1.0)
     return s
 
 
 def main():
+    make_crops()
     prs = Presentation()
     prs.slide_width, prs.slide_height = SLIDE_W, SLIDE_H
     set_theme_fonts(prs)
