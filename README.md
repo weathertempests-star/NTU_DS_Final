@@ -166,6 +166,14 @@ python -m app.backend.scripts.prepare_data Dataset/arxiv app/data_cache
 
 完成後 `app/data_cache/` 會有 `v1_ts.npy`、`line_offsets.npy`、`labels_*.npy`、`arxiv_ids.txt`、`meta.json` 等檔案。
 
+接著建立**文字搜尋**用的標題詞索引（約 1 分鐘，輸出 `app/data_cache/search/`，約 74 MB）：
+
+```bash
+python -m app.backend.scripts.build_title_index
+```
+
+沒建也能跑，只是首頁不會列出論文、`/search` 頁會提示要先建索引。filtered ANN（`router` 引擎）的索引在第一次搜尋時於背景建立（全量單獨跑約 3 秒，與其他請求同時進行時可到 20 秒；建好前自動改用精確搜尋），不必另外執行。`python -m app.backend.warmup` 會一併觸發。
+
 ### （選用）抓 OpenAlex 引用資料
 
 論文卡片上的「被引次數／重要程度」徽章需要先把 OpenAlex 資料抓進本機 SQLite（`app/data_cache/openalex.sqlite`）。免費、可中斷後續抓：
@@ -279,7 +287,7 @@ python -m app.backend.scripts.prepare_data Dataset/arxiv_small app/data_cache_sm
 python -m pytest app/backend -q
 ```
 
-預期結果：`242 passed, 1 skipped`（12/13）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
+預期結果：`277 passed, 1 skipped`（12/14）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
 
 > 沒有建小型資料時，大部分測試會被自動 skip，不算失敗。
 
@@ -296,7 +304,7 @@ npx playwright install chromium
 
 ```bash
 npx playwright test
-# 預期：5 passed
+# 預期：6 passed
 ```
 
 **真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。兩個測試把 12/15 demo 會點的路徑全部點過一次：
@@ -368,11 +376,11 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 │   │   ├── config.py       # 路徑與環境變數
 │   │   ├── api/            # HTTP 路由
 │   │   ├── services/       # 時間軸、縱向查詢
-│   │   ├── engine/         # filtered search 引擎
+│   │   ├── engine/         # filtered search 引擎（exact、router＝filtered ANN、lexical＝標題詞索引）
 │   │   ├── data/           # 資料載入（向量、payload、索引）
 │   │   ├── openalex/       # OpenAlex 爬蟲與快取
 │   │   ├── llm/            # Claude API 與快取
-│   │   ├── scripts/        # prepare_data、make_subset
+│   │   ├── scripts/        # prepare_data、make_subset、build_title_index、bench_router
 │   │   ├── warmup.py       # demo 前暖機（python -m app.backend.warmup）
 │   │   └── tests/          # pytest
 │   ├── frontend/           # Vue 3 + Vite 前端（含 mock 與 Playwright 測試）

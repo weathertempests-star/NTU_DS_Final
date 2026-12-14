@@ -9,6 +9,8 @@
 2. GET /api/timeline：demo 用的 cs.CL、cs.CV、cs.LG、stat.ML，加上首頁「論文最多的領域」前 --top 個。
    沒有磁碟快取（app/data_cache/timeline/）的類別會在這一步算排列檢定並寫入快取；之後重啟也直接讀檔。
 3. GET /api/timeline/representatives：首頁建議卡片帶到的年份，讓向量搜尋也先跑過一次。
+4. GET /api/search/status：載入標題索引、在背景建 filtered ANN（router）索引（全量約 3–20 秒）。
+   標題索引不存在時這一步標為失敗，請先執行 `python -m app.backend.scripts.build_title_index`。
 
 只發 GET，不會呼叫 LLM、不會產生費用。任何一步失敗都只印出來、繼續下一步，最後以非 0 結束碼回報。
 """
@@ -79,6 +81,14 @@ def main(argv: list[str] | None = None) -> int:
                         {"entity_type": "category", "entity_id": c, "year": y, "k": 5, "n_candidates": 20})
             return f"{len(d.get('results', []))} 篇代表論文", dt
         step(f"representatives {c} {y}", reps)
+
+    def search_status():
+        d, dt = get(args.base, "/search/status")
+        title = d.get("title_index", {})
+        if title.get("status") != "ready":
+            raise RuntimeError(f"title index {title.get('status')}: {title.get('detail', '')}")
+        return f"title index {title.get('vocab'):,} 詞・router {d.get('router', {}).get('status')}", dt
+    step("search/status（文字搜尋索引）", search_status)
 
     print("done" if not failed else f"done，{failed} 個步驟失敗")
     return 1 if failed else 0

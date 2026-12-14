@@ -122,3 +122,35 @@ test('AI 解析帶年份範圍進時間軸', async ({ page }) => {
   await expect(page).toHaveURL(/timeline\/category\/cs\.CL/)
   await expect(page.getByTestId('range-note')).toContainText('2018–2022')
 })
+
+test('文字搜尋：首頁論文建議 → 搜尋頁（拼錯更正、類別／年份條件）', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('cat-input').fill('wrod vector')
+  await expect(page.getByTestId('paper-suggest')).toBeVisible()
+  await expect(page.getByTestId('paper-suggest')).toContainText('已更正 wrod → word')
+  await page.getByTestId('search-all').click()
+  await expect(page).toHaveURL(/\/search\?q=wrod/)
+  await expect(page.getByTestId('search-corrections')).toContainText('word')
+  await expect(page.getByTestId('search-result').first()).toBeVisible()
+  await expect(page.getByTestId('query-line')).toContainText('標題詞比對（容錯）與向量相似度')
+  // 類別與年份條件：結果都要符合
+  await page.getByTestId('search-cat').fill('cs.CL')
+  await expect(page).toHaveURL(/cat=cs\.CL/)
+  await expect(page.getByTestId('search-result')).toHaveCount(3)
+  await expect(page.getByText('Word Vector Titles Only Match')).toHaveCount(0) // cs.IR 的論文被 filter 排除
+  await page.getByTestId('search-from').fill('2014')
+  await expect(page.getByTestId('search-result')).toHaveCount(1)
+  await expect(page.getByTestId('search-result')).toContainText('GloVe-style Global Vectors')
+  await page.getByTestId('search-from').fill('2016')
+  await expect(page.getByTestId('search-empty')).toBeVisible()
+  await page.getByTestId('search-from').fill('2012')
+  await expect(page.getByTestId('search-result').first()).toBeVisible()
+  // 不存在的類別：提示，不送出查詢
+  await page.getByTestId('search-cat').fill('cs.XX')
+  await expect(page.getByText('沒有「cs.XX」這個類別')).toBeVisible()
+  await page.getByTestId('search-cat').fill('cs.CL')
+  await shot(page, '05-search')
+  // 點結果 → 以該論文為種子的前後研究
+  await page.getByTestId('search-result').first().locator('.paper-title').click()
+  await expect(page).toHaveURL(/\/vertical\/\d+/)
+})

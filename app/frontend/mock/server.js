@@ -110,6 +110,28 @@ export function handle(method, url, body) {
     const groups = [{ name: '詞向量方法', cites: range(0, half) }, { name: '後續延伸與應用', cites: range(half, n) }].filter((g) => g.cites.length)
     return ok({ paragraph: '詞向量方法 [1] 被後續研究延伸 [2]。（mock 草稿）', groups, references: body.rows.map((row, i) => ({ n: i + 1, row, citation: `${PAPERS[row]?.authors}. ${PAPERS[row]?.title}. arXiv:${PAPERS[row]?.arxiv_id}` })), model: 'mock', source: 'live' })
   }
+  // 文字搜尋（模糊標題比對 + filtered ANN）：mock 只做「標題含任一詞」＋ 類別／年份 filter；"word" 拼成 "wrod" 會回報更正
+  if (p === '/search' && method === 'POST') {
+    const text = String(body?.text || '').trim()
+    if (!text) return { status: 422, json: { detail: 'text must not be empty' } }
+    const fixes = /\bwrod\b/i.test(text) ? [{ from: 'wrod', to: 'word' }] : []
+    const words = text.toLowerCase().replace(/\bwrod\b/g, 'word').split(/\W+/).filter((w) => w.length > 2)
+    const conds = []
+    if (body.category) conds.push({ labels: { match: { value: body.category } } })
+    const rng = {}
+    if (body.year_from) rng.gte = Date.UTC(body.year_from, 0, 1) / 1000
+    if (body.year_to) rng.lt = Date.UTC(body.year_to + 1, 0, 1) / 1000
+    if (Object.keys(rng).length) conds.push({ v1_ts: { range: rng } })
+    const elig = Object.values(PAPERS).filter((x) => (!body.category || x.labels.includes(body.category)) &&
+      (rng.gte == null || x.v1_ts >= rng.gte) && (rng.lt == null || x.v1_ts < rng.lt))
+    const hits = elig.filter((x) => words.some((w) => x.title.toLowerCase().includes(w))).slice(0, body.k || 20)
+    return ok({
+      query: { ...qi(`text: ${text} (anchor centroid of ${hits.length} title matches)`, conds.length ? { and: conds } : null, elig.length),
+        purpose: 'search', text, mode: 'hybrid', vector_source: 'anchor', k: body.k || 20, engine: 'router/pca96',
+        terms: words.map((w) => ({ token: w, prefix: false, variants: [{ word: w, sim: 1, df: 1 }] })), corrections: fixes },
+      results: hits.map((x, i) => ({ ...x, abstract: undefined, score: 0.03 - i * 0.001, similarity: 0.8 - i * 0.05, lexical: 5 - i, lexical_rank: i + 1, vector_rank: i + 1 })),
+    })
+  }
   // 契約 C3：OpenAlex 即時補抓（/openalex/coverage 前端已不呼叫，不 mock）
   if (p === '/openalex/enrich' && method === 'POST') {
     const rows = body?.rows || []

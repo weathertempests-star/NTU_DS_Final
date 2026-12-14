@@ -54,6 +54,8 @@ app/backend/
 | GET | `/api/timeline/representatives` | 同上 + `year`、`k`（預設 5）、`n_candidates`（預設 20） | 代表作 + 查詢檢視器資料 |
 | GET | `/api/papers/{row}` | — | 單篇 metadata + OpenAlex 重要程度 |
 | POST | `/api/vertical` | `seed_row`、`scope`（`all`／`category`）、`scope_value`、`k`（預設 10） | `before`、`after` 兩個列表 + 兩組查詢檢視器資料 |
+| POST | `/api/search` | `text`、`category`、`year_from`、`year_to`、`k`（預設 20）、`engine`（預設 `router`） | 模糊標題比對 + filtered ANN 的融合結果、查詢檢視器資料（含更正的詞）。見 [13](13-search-filtered-ann.md) |
+| GET | `/api/search/status` | — | 標題索引、router 索引、編碼器狀態；觸發 router 背景建索引 |
 | POST | `/api/llm/shift` | `entity_id`、`year`、`prev_year`、`prev_rows`、`rows`、`terms`（可選）、`lang` | 轉變卡：`headline`、`before`／`after`／`continuing`（每點 `{point, cites}`）、`cited_rows`、`summary` |
 | POST | `/api/llm/relations` | `seed_row`、`rows` | 每篇的關係（方法前身／延伸／同問題／字面相似）與理由 |
 | POST | `/api/llm/related-work` | `seed_row`、`rows` | `paragraph`、`references`、`groups`（2–4 組，可能是 `[]`） |

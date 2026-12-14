@@ -24,6 +24,9 @@ export const api = {
   // terms：/timeline 回傳的 shift.terms（{down, up}），只當提示詞；可為 null
   shift: (entity_id, year, prev_rows, rows, terms = null) => req('POST', '/llm/shift', { entity_id, year, prev_rows, rows, terms }),
   parseQuery: (text) => req('POST', '/llm/parse-query', { text }),
+  // 文字搜尋：模糊標題比對 + filtered ANN（category、year_from、year_to 可省略）
+  search: (text, { category = null, year_from = null, year_to = null, k = 20 } = {}) =>
+    req('POST', '/search', { text, category, year_from, year_to, k }),
   relatedWork: (seed_row, rows) => req('POST', '/llm/related-work', { seed_row, rows }),
   // 兩段時間比較（batch2 契約 C1）
   compare: (id, a, b) =>

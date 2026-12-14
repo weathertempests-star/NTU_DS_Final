@@ -33,6 +33,7 @@
 | [10 交付清單](10-deliverables.md) | 簡報、報告、影片、程式的檢查清單 |
 | [11 決策紀錄](11-decisions.md) | 已確定的決定與原因 |
 | [12 名詞表](12-glossary.md) | 專有名詞的中英對照與說明 |
+| [13 文字搜尋與 filtered ANN](13-search-filtered-ann.md) | 模糊標題比對、錨點質心、PCA 壓縮掃描的路由與量測 |
 
 ## 目前狀態
 

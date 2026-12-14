@@ -1,9 +1,9 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { nameOf, groupOf, FEATURED } from '../lib/categories.js'
-import { num } from '../lib/format.js'
+import { num, authorsShort } from '../lib/format.js'
 import { isLlmOff, AI } from '../lib/llm.js'
 
 const router = useRouter()
@@ -23,10 +23,54 @@ onMounted(load)
 
 const countOf = computed(() => Object.fromEntries((all.value ?? []).map((c) => [c.label, c.count])))
 const term = computed(() => q.value.trim().toLowerCase())
-const matches = computed(() => {
-  if (!all.value || !term.value) return []
-  return all.value.filter((c) => c.label.toLowerCase().includes(term.value) || nameOf(c.label).toLowerCase().includes(term.value)).slice(0, 8)
+// 編輯距離（相鄰對調算 1 次）：類別代碼或名稱拼錯時的後備比對
+function lev(a, b) {
+  const m = a.length, n = b.length
+  if (Math.abs(m - n) > 2) return 3
+  let p2 = null, p = Array.from({ length: n + 1 }, (_, j) => j)
+  for (let i = 1; i <= m; i++) {
+    const c = [i]
+    for (let j = 1; j <= n; j++) {
+      let v = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (p2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1)
+      c.push(v)
+    }
+    p2 = p; p = c
+  }
+  return p[n]
+}
+// 類別建議：先找代碼或名稱包含輸入的；都沒有時改用編輯距離找拼法相近的（fuzzy = true）
+const catMatch = computed(() => {
+  if (!all.value || !term.value) return { list: [], fuzzy: false }
+  const exact = all.value.filter((c) => c.label.toLowerCase().includes(term.value) || nameOf(c.label).toLowerCase().includes(term.value)).slice(0, 8)
+  if (exact.length || term.value.length < 3) return { list: exact, fuzzy: false }
+  const max = term.value.length <= 5 ? 1 : 2
+  const scored = all.value.map((c) => {
+    const keys = [c.label.toLowerCase(), nameOf(c.label).toLowerCase(), ...nameOf(c.label).toLowerCase().split(/[\s、,／/]+/)].filter(Boolean)
+    return [c, Math.min(...keys.map((k) => lev(term.value, k)))]
+  }).filter(([, d]) => d <= max).sort((a, b) => a[1] - b[1] || b[0].count - a[0].count)
+  return { list: scored.slice(0, 5).map(([c]) => c), fuzzy: scored.length > 0 }
 })
+const matches = computed(() => catMatch.value.list)
+const fuzzyCats = computed(() => catMatch.value.fuzzy)
+
+// 論文：輸入 3 個字以上就查 /search（模糊標題比對 + filtered ANN），列前幾篇
+const papers = ref(null)
+const paperState = ref('idle') // idle | loading | ready | off（索引未建或失敗時不顯示）
+let pTimer = null, pToken = 0
+watch(term, (t) => {
+  clearTimeout(pTimer)
+  if (t.length < 3) { papers.value = null; paperState.value = 'idle'; return }
+  pTimer = setTimeout(async () => {
+    const my = ++pToken
+    paperState.value = 'loading'
+    try {
+      const r = await api.search(q.value.trim(), { k: 4 })
+      if (my === pToken) { papers.value = r; paperState.value = 'ready' }
+    } catch (e) { if (my === pToken) { papers.value = null; paperState.value = 'off' } }
+  }, 250)
+})
+function goSearch(extra = {}) { router.push({ path: '/search', query: { q: q.value.trim(), ...extra } }) }
 // 輸入的內容不像類別代碼時（有空白或中文句子），主動提供 AI 解析
 const looksLikeSentence = computed(() => term.value.length >= 4 && (/\s/.test(q.value.trim()) || /[一-鿿]{3,}/.test(q.value)))
 const featured = computed(() => FEATURED.filter((f) => !all.value || countOf.value[f.label]))
@@ -39,8 +83,8 @@ const grouped = computed(() => {
 
 function go(label) { router.push(`/timeline/category/${label}`) }
 function onEnter() {
-  if (matches.value.length) go(matches.value[Math.min(active.value, matches.value.length - 1)].label)
-  else if (llmOk.value && term.value) parse()
+  if (matches.value.length && !fuzzyCats.value) go(matches.value[Math.min(active.value, matches.value.length - 1)].label)
+  else if (term.value) goSearch()
 }
 function move(d) { if (matches.value.length) active.value = (active.value + d + matches.value.length) % matches.value.length }
 async function parse() {
@@ -52,6 +96,12 @@ async function parse() {
       if (r.year_from) query.from = r.year_from
       if (r.year_to) query.to = r.year_to
       router.push({ path: `/timeline/category/${r.entity_id}`, query })
+    } else if (r.query_text || r.year_from || r.year_to) {
+      // 解析不到類別，但有主題詞或年份：交給文字搜尋（filtered ANN）
+      const query = { q: r.query_text || q.value.trim() }
+      if (r.year_from) query.from = r.year_from
+      if (r.year_to) query.to = r.year_to
+      router.push({ path: '/search', query })
     } else nlState.value = 'unsupported'
   } catch (e) {
     // 只有 llm_unavailable（離線且沒有快取、沒有 key）才隱藏；限流、連線失敗等暫時錯誤保留按鈕讓使用者重試
@@ -67,8 +117,8 @@ async function parse() {
     <div class="search" role="search">
       <svg class="search-ico" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M12.5 12.5L16 16"/></svg>
       <input class="input" type="text" v-model="q" data-testid="cat-input" autofocus
-             placeholder="類別代碼或名稱（cs.CL、電腦視覺），或一句描述"
-             aria-label="搜尋類別" @input="active = 0; nlState = 'idle'" @keydown.enter="onEnter" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" />
+             placeholder="類別（cs.CL、電腦視覺）、論文標題（拼錯也行），或一句描述"
+             aria-label="搜尋類別或論文" @input="active = 0; nlState = 'idle'" @keydown.enter="onEnter" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" />
       <div v-if="term" class="suggest card" data-testid="suggest">
         <ul v-if="matches.length" data-testid="cat-list">
           <li v-for="(c, i) in matches" :key="c.label">
@@ -78,7 +128,18 @@ async function parse() {
             </router-link>
           </li>
         </ul>
-        <div v-else-if="all" class="mute" style="padding:10px 12px">沒有符合「{{ q.trim() }}」的類別。</div>
+        <div v-if="matches.length && fuzzyCats" class="mute small" style="padding:2px 12px 4px">↑ 沒有完全符合的類別，以上是拼法相近的類別。</div>
+        <div v-else-if="all && !matches.length && !papers?.results?.length" class="mute" style="padding:10px 12px">沒有符合「{{ q.trim() }}」的類別。</div>
+        <div v-if="papers?.results?.length" class="papers" data-testid="paper-suggest">
+          <div class="eyebrow" style="padding:6px 12px 2px">論文
+            <span v-if="papers.query.corrections.length" class="mute" style="text-transform:none">・已更正 {{ papers.query.corrections.map((c) => c.from + ' → ' + c.to).join('、') }}</span>
+          </div>
+          <router-link v-for="p in papers.results" :key="p.row" :to="`/vertical/${p.row}`" class="sug paper-sug">
+            <span class="ptitle">{{ p.title }}</span>
+            <span class="mute small">{{ authorsShort(p.authors, 2) }}・{{ p.v1?.slice(0, 4) }}</span>
+          </router-link>
+          <a href="#" class="sug more" data-testid="search-all" @click.prevent="goSearch()">在論文中搜尋「{{ q.trim() }}」→</a>
+        </div>
         <div v-if="llmOk && (looksLikeSentence || !matches.length)" class="nl" data-testid="nl-box">
           <button class="btn ai" type="button" :disabled="nlState === 'loading'" @click="parse" data-testid="nl-go">
             <span v-if="nlState === 'loading'">解析中<span class="dots"></span></span>
@@ -93,7 +154,7 @@ async function parse() {
     </div>
     <div class="row small mute" style="margin-top:10px">
       <span>範例：</span>
-      <button v-for="s in ['cs.CL', '電腦視覺', '2018 到 2022 年自然語言處理的轉變']" :key="s" class="chip" type="button" @click="q = s; active = 0">{{ s }}</button>
+      <button v-for="s in ['cs.CL', '電腦視覺', 'atention is all you need', '2018 到 2022 年自然語言處理的轉變']" :key="s" class="chip" type="button" @click="q = s; active = 0">{{ s }}</button>
     </div>
   </section>
 
@@ -156,6 +217,10 @@ async function parse() {
 .sug { display:flex; justify-content:space-between; gap:12px; padding:9px 12px; border-radius:8px; color:var(--ink) }
 .sug:hover { text-decoration:none }
 .sug.on { background:var(--accent-soft) }
+.papers { border-top:1px solid var(--line); margin-top:6px; padding-top:2px }
+.paper-sug { flex-direction:column; gap:1px }
+.paper-sug .ptitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.sug.more { color:var(--accent); font-weight:600 }
 .nl { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 8px 4px; border-top:1px solid var(--line); margin-top:6px }
 .suggest ul + .nl { margin-top:6px }
 .steps { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; margin:36px 0 }

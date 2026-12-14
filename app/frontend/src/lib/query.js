@@ -65,6 +65,7 @@ export function describeFilter(filter) {
 
 // 沒有給 purpose 時由 query 推斷：重心查詢 = 代表論文；種子查詢依時間方向分前後
 export function inferPurpose(query) {
+  if (query?.purpose === 'search') return 'search'
   const v = String(query?.vector || '')
   if (v.startsWith('centroid')) return 'reps'
   if (v.startsWith('seed')) {
@@ -79,7 +80,7 @@ export const fmtMs =(ms) => (ms == null ? '' : Number(ms) < 100 ? `${Number(ms).
 
 /**
  * QueryInfo → 白話句。
- * purpose：reps（代表論文）／before（前人研究）／after（後續研究）；缺少時推斷，推斷不出就用通用句。
+ * purpose：reps（代表論文）／before（前人研究）／after（後續研究）／search（文字搜尋）；缺少時推斷，推斷不出就用通用句。
  * context（都可省略）：{ shown: 實際列出的篇數, rankBy: 'importance'|'similarity',
  *   importanceCoverage: 候選中有被引排名的比例（後端的 importance_coverage；0 時後端的重排退回相似度順序） }
  * 回傳 { purpose, tags, parts, text }；parts 是給元件逐段畫的片段：{ t } 文字、{ n } 數字、{ tags } 條件標籤。
@@ -106,6 +107,13 @@ export function describeQuery(query, purpose = null, context = {}) {
     // 候選都沒有被引排名時，後端照相似度排（rerank_by_importance 缺值排最後、同分依相似度），不能寫成依被引排名
     parts.push({ t: ctx.rankBy === 'similarity' ? '依相似度排序' : ctx.importanceCoverage === 0 ? '依相似度排序（無被引排名）' : '再依被引排名排序' })
     if (ctx.shown != null && k != null && ctx.shown < k) parts.push({ t: '，列出前 ' }, { n: ctx.shown }, { t: ' 篇' })
+  } else if (p === 'search') {
+    // 文字搜尋：標題詞比對（容錯）與向量相似度兩份清單融合（後端 services/search.py）
+    const k = cap(ctx.shown ?? query?.k)
+    if (tags.length) parts.push({ t: '在 ' }, { tags }, { t: ' 的 ' })
+    else parts.push({ t: '在全部 ' })
+    const how = query?.mode === 'lexical' ? '標題詞比對（容錯）' : query?.mode === 'vector' ? '向量相似度' : '標題詞比對（容錯）與向量相似度'
+    parts.push({ n: eligible }, { t: ` 篇中，依${how}取前 ` }, { n: k }, { t: ' 篇' })
   } else {
     const k = cap(query?.requested_k ?? query?.k)
     if (tags.length) parts.push({ t: '在 ' }, { tags }, { t: ' 的 ' })
