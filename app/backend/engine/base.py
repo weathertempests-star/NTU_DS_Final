@@ -1,8 +1,10 @@
 """搜尋引擎介面與註冊表。
 
 所有引擎實作 `SearchEngine.search(query, flt, k) -> SearchResult`。
-`get_engine(name)` 依名稱回傳行程內共用的引擎實例；目前有 "exact"，之後 WP9 用
-`register_engine("planner", factory)` 加上 Part C 的方法即可，不必改這個檔案。
+`get_engine(name)` 依名稱回傳行程內共用的引擎實例：
+- "exact"：filtered exact top-k（recall = 1，既有端點的預設）；
+- "router"：filtered ANN（Part C 的 FilterRouter + selectivity-aware 路由，見 engine/router.py）。
+其他引擎用 `register_engine(name, factory)` 加上即可，不必改這個檔案。
 """
 from __future__ import annotations
 
@@ -32,6 +34,7 @@ class SearchEngine(Protocol):
 # 名稱 → 工廠；字串形式 "module:attr" 會在第一次用到時才 import（避免循環相依）
 _FACTORIES: dict[str, Callable[[], SearchEngine] | str] = {
     "exact": "app.backend.engine.exact:ExactEngine",
+    "router": "app.backend.engine.router:RouterEngine",
 }
 _INSTANCES: dict[str, SearchEngine] = {}
 _LOCK = threading.Lock()

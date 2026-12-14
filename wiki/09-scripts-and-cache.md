@@ -52,6 +52,7 @@
 | `crawl_priority.npy` | 全量抓取的 row 順序 | 一次性產生，**不要覆蓋** |
 | `run_crawl.sh`、`crawl.log` | 背景抓取腳本與進度 log | 背景爬蟲，**不要停、不要刪** |
 | `llm_cache.sqlite` | LLM 回應快取，供離線重播 | `llm/cache.py` |
+| `search/title_*.npy`、`title_vocab.json`、`title_meta.json` | 標題詞索引（詞 → rows 的 CSR、字元 trigram → 詞、每篇詞數）；全量約 74 MB、建置約 1 分鐘 | `scripts/build_title_index.py` |
 | `llm_usage.jsonl` | 每次真的呼叫 Claude 的 tokens、延遲（費用由此推算） | `llm/service.py` |
 
 目前已有時間軸快取的類別：cs.CL、cs.CV、cs.LG、stat.ML（含轉變詞），以及 cs.CR、astro-ph（只有排列檢定）。

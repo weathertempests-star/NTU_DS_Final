@@ -12,9 +12,11 @@ router = APIRouter()
 
 @router.get("/health")
 def health() -> dict:
-    """載入狀態與資料筆數；第一次呼叫會觸發載入資料。"""
+    """載入狀態與資料筆數；第一次呼叫會觸發載入資料。engine 是既有端點的預設引擎，engines 是可選的引擎。"""
     store = get_store()
-    return {"status": "ok", "n": store.n, "engine": "exact", "offline": bool(config.DEMO_OFFLINE)}
+    from app.backend.engine.base import available_engines
+    return {"status": "ok", "n": store.n, "engine": "exact", "engines": available_engines(),
+            "offline": bool(config.DEMO_OFFLINE)}
 
 
 @router.get("/papers/{row}")

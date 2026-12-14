@@ -83,6 +83,10 @@ class SearchStrategy:
 
 D 的時間軸與縱向查詢也是「keyword + range」filter，只是欄位不同（類別、作者、v1 時間）。FastFilter 應設計成**通用的**：keyword 欄位用 posting list，數值欄位用排序陣列。這樣 D 的後端可以直接重用 C 的引擎（見 [06](06-system-architecture.md)）。
 
+app 實際接上的 filtered ANN 見 [13](13-search-filtered-ann.md)：Part C 的 4-bit PQ fast-scan 需要 AVX2 版 faiss，
+Windows 的 pip faiss-cpu 1.16.1 是 generic 版本（`faiss.get_compile_options()` 為空），fast-scan 每列約 200 ns，
+反而比精確計算慢；所以 app 改用「pre-filter ＋ PCA 96 維壓縮掃描 ＋ 原始向量精排」，只依賴 numpy。
+
 ## 實作結果（2026-12-10）
 
 交件檔 `Term_Project_Part_II_my_method.py`，`METHODS = [FilterRouter()]`。實作與上面的初步構想有兩點不同：

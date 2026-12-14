@@ -35,6 +35,9 @@
 | 2026-12-11 | 百分位保護：「v1 年 × first_label」群組的抓取覆蓋率 ≥ 0.9 才算百分位 | 只補抓畫面上的論文時，母體會偏向相似結果，百分位失真 |
 | 2026-12-11 | LLM 任務各自有版本號：shift、related-work 改 v2；relations、parse-query 維持 v1 | 只讓改了格式的任務的快取失效 |
 | 2026-12-11 | 依需求即時補抓（`/openalex/enrich`）每秒 4 次、逾時 12 秒；`DEMO_OFFLINE=1` 時不連網 | 爬蟲已用每秒 25 次；合計低於 key 的每秒 30 次上限 |
+| 2026-12-14 | 首頁與 `/search` 加文字搜尋：模糊標題比對（拼錯容錯、前綴補全、BM25）＋ filter 下的向量搜尋，以 RRF 融合 | 原本只能用類別代碼的子字串找入口，打錯一個字就找不到；`/llm/parse-query` 解析出的 `query_text` 也被丟掉 |
+| 2026-12-14 | 查詢向量預設用「錨點質心」（前 20 篇標題命中的向量加權平均），裝了 sentence-transformers 才直接編碼 | 不增加必要套件；錨點與資料同一個向量空間 |
+| 2026-12-14 | app 的 filtered ANN 用 PCA 96 維壓縮掃描（`engine/router.py`），不用 Part C 的 PQ fast-scan；既有端點預設仍是 exact | Windows 的 faiss wheel 沒有 AVX2，fast-scan 比 exact 慢；PCA 版 recall@10 ≥ 0.996、寬 filter 快 1.7–3.3 倍。縱向與代表作維持 recall = 1 |
 
 ## 尚待決定
 
