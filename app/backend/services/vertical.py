@@ -1,8 +1,16 @@
-"""縱向查詢服務（WP4）：以種子論文的向量為查詢，前後各做一次 filtered exact top-k。
+"""縱向查詢服務（WP4）：以種子論文的向量為查詢，找出時間在種子之前／之後最相似的論文。
 
 - 前人研究（before）：`v1_ts < 種子`；後續發展（after）：`v1_ts > 種子`。
   與種子同一秒投稿的論文兩欄都不出現（嚴格不等式），種子本身也因此不會被查到。
 - 範圍：`all` 只篩時間；`category` 再加一個類別條件，類別取 `scope_value`，未給時用種子的第一個 label。
+- 計算路線（query.path）：
+  - `joint`（引擎是 ExactEngine 時）：先套範圍（全部或類別的 posting），對這些列「只算一次」與種子的
+    內積，再依 v1_ts 分成前、後兩組，各取前 MAX_CANDIDATES 名（排序規則、分數與 ExactEngine 完全相同）。
+    原本前後各查一次：before 的列在資料中前後分散（表尾有一批較早的舊式 id 論文），exact 會掃過整張表，
+    加上 after 等於讀了約 1.6 倍的資料；合併後全量範圍只讀一次。補抓直接取已排好的前段，不再重查。
+  - `per_column`（其他引擎，例如 router）：前後各向引擎查一次，補抓時加倍候選數重查。
+  query.filter 兩條路線都一樣（等價的 filter JSON）；joint 的 latency_ms = 共用的內積時間（shared_ms）
+  ＋該欄自己的分組與取前幾名時間。
 - 去重：依相似度由高到低逐筆檢查，移除
   1. 種子本身（防呆；時間條件已排除）；
   2. 正規化標題（轉小寫、只留英數字）與種子相同者（例如 2022 年另一篇 *Generative Adversarial Networks*）；
@@ -20,6 +28,8 @@ from __future__ import annotations
 
 import time
 from typing import Callable
+
+import numpy as np
 
 MAX_CANDIDATES = 400          # 單次向引擎要的候選數上限
 SCOPES = ("all", "category")
@@ -117,19 +127,100 @@ def resolve_category(store, seed_row: int, scope: str, scope_value: str | None) 
     return cat
 
 
+# ---- 先套範圍、算一次分數，再依時間分前後（joint）----
+
+class _Ranked:
+    """一欄已排好的候選（與 SearchResult 欄位相同），給 _column 取前段用。"""
+
+    def __init__(self, rows: np.ndarray, scores: np.ndarray, eligible: int, latency_ms: float, engine: str):
+        self.rows, self.scores, self.eligible = rows, scores, int(eligible)
+        self.latency_ms, self.engine = float(latency_ms), engine
+
+    def prefix(self, n: int) -> "_Ranked":
+        return _Ranked(self.rows[:n], self.scores[:n], self.eligible, self.latency_ms, self.engine)
+
+
+def _scope_scores(store, q: np.ndarray, category: str | None) -> tuple[np.ndarray | None, np.ndarray]:
+    """範圍內每一列與 q 的 BLAS 內積：(範圍的 rows（None = 全部，遞增）, 分數)。
+
+    與 ExactEngine 的兩條路徑相同：全部或夠密時對連續區塊做矩陣乘（切片不複製），否則分塊取出符合的列。
+    """
+    from app.backend.engine.exact import BLOCK_ROWS, DENSE_RATIO, GATHER_CHUNK
+    X = store.X
+    if category is None:
+        s = np.empty(store.n, dtype=np.float32)
+        for a in range(0, store.n, BLOCK_ROWS):
+            b = min(a + BLOCK_ROWS, store.n)
+            s[a:b] = X[a:b] @ q
+        return None, s
+    rows = np.asarray(store.label_rows(category), dtype=np.int64)
+    s = np.empty(len(rows), dtype=np.float32)
+    if len(rows) == 0:
+        return rows, s
+    lo, hi = int(rows[0]), int(rows[-1]) + 1
+    if len(rows) >= DENSE_RATIO * (hi - lo):
+        for a in range(lo, hi, BLOCK_ROWS):
+            b = min(a + BLOCK_ROWS, hi)
+            i0, i1 = np.searchsorted(rows, [a, b])
+            if i1 > i0:
+                s[i0:i1] = (X[a:b] @ q)[rows[i0:i1] - a]
+    else:
+        for i in range(0, len(rows), GATHER_CHUNK):
+            s[i:i + GATHER_CHUNK] = X[rows[i:i + GATHER_CHUNK]] @ q
+    return rows, s
+
+
+def _joint_ranked(store, seed_row: int, t0: int, category: str | None, depth: int,
+                  engine_name: str) -> tuple[dict[str, _Ranked], float] | None:
+    """前、後兩欄各自的前 depth 名（分數降冪、同分 row 升冪，分數為 float64 重算後的值），
+    與 ExactEngine 對同樣 filter 查 depth 筆的結果完全相同。種子向量為零向量時回 None（走 per_column）。"""
+    from app.backend.engine.exact import _block_topk
+    t = time.perf_counter()
+    q = np.asarray(store.X[seed_row], dtype=np.float32).reshape(-1)
+    norm = float(np.linalg.norm(q))
+    if norm == 0 or not np.isfinite(norm):
+        return None
+    q = q / norm
+    q64 = q.astype(np.float64)
+    base, s = _scope_scores(store, q, category)
+    ts = store.v1_ts if base is None else store.v1_ts[base]
+    shared_ms = (time.perf_counter() - t) * 1000
+
+    out = {}
+    for direction in ("before", "after"):
+        t1 = time.perf_counter()
+        idx = np.flatnonzero((ts >= 0) & (ts < t0) if direction == "before" else ts > t0)
+        rows = idx if base is None else base[idx]
+        if len(rows):
+            r, sc = _block_topk(store.X, q64, s[idx], rows, depth)
+        else:
+            r, sc = np.empty(0, np.int64), np.empty(0, np.float32)
+        ms = shared_ms + (time.perf_counter() - t1) * 1000
+        out[direction] = _Ranked(r.astype(np.int64, copy=False), sc.astype(np.float32, copy=False),
+                                 len(rows), ms, engine_name)
+    return out, shared_ms
+
+
 # ---- 單欄查詢 ----
 
 def _column(store, engine, seed_row: int, seed_title_norm: str, seed_arxiv: str,
-            seed_work: str | None, work_ids: _WorkIds, flt: dict, k: int, candidates: int) -> dict:
+            seed_work: str | None, work_ids: _WorkIds, flt: dict, k: int, candidates: int,
+            ranked: _Ranked | None = None) -> dict:
+    """ranked 有給時（joint）：補抓只取 ranked 的前段，不再向引擎查詢；否則每回合呼叫 engine.search。"""
     q = store.X[seed_row]
     fetch = min(max(int(candidates), k), MAX_CANDIDATES)
     title_cache: dict[int, str] = {}
     total_ms = 0.0
     rounds = 0
     while True:
-        res = engine.search(q, flt, fetch)
+        if ranked is not None:
+            res = ranked.prefix(fetch)
+            if rounds == 0:
+                total_ms += res.latency_ms
+        else:
+            res = engine.search(q, flt, fetch)
+            total_ms += float(res.latency_ms)
         rounds += 1
-        total_ms += float(res.latency_ms)
 
         kept: list[tuple[int, float]] = []
         dropped: list[dict] = []
@@ -181,7 +272,8 @@ def _column(store, engine, seed_row: int, seed_title_norm: str, seed_arxiv: str,
         "requested_k": int(k),
         "rounds": rounds,
         "engine": res.engine,
-        "latency_ms": round(total_ms, 3),     # 所有回合的引擎時間總和
+        "path": "joint" if ranked is not None else "per_column",
+        "latency_ms": round(total_ms, 3),     # joint：共用內積＋本欄分組取前幾名；per_column：各回合引擎時間總和
         "source": "live",
     }
     return {"query": query, "results": results, "dropped": dropped, "exhausted": bool(exhausted)}
@@ -223,10 +315,17 @@ def vertical(seed_row: int, scope: str = "all", scope_value: str | None = None, 
 
     t_start = time.perf_counter()
     out = {"seed": seed, "scope": {"scope": scope, "category": category}}
+    from app.backend.engine.exact import ExactEngine
+    joint = None
+    if isinstance(engine, ExactEngine):
+        joint = _joint_ranked(store, seed_row, t0, category, MAX_CANDIDATES, engine.name)
     for direction in ("before", "after"):
         flt = build_filter(direction, t0, category)
         out[direction] = _column(store, engine, seed_row, seed_title_norm, seed["arxiv_id"],
-                                 seed_work, work_ids, flt, k, candidates)
+                                 seed_work, work_ids, flt, k, candidates,
+                                 ranked=joint[0][direction] if joint else None)
+        if joint:
+            out[direction]["query"]["shared_ms"] = round(joint[1], 3)
     out["total_ms"] = round((time.perf_counter() - t_start) * 1000, 3)
     return out
 
