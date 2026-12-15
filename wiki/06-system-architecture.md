@@ -36,7 +36,7 @@ app/backend/
 │   ├── store.py         # importance、citation_evidence、label_coverage、百分位保護
 │   ├── common.py、report.py
 ├── llm/                 # service.py（Claude 呼叫、驗證重試）、tasks.py（各任務 prompt 與 schema）、cache.py（SQLite）
-├── scripts/             # prepare_data.py、make_subset.py
+├── scripts/             # prepare_data.py、make_subset.py、build_title_index.py、build_abstract_terms.py
 └── api/                 # core.py、timeline.py、vertical.py、llm.py、openalex.py
 ```
 
@@ -49,8 +49,8 @@ app/backend/
 | GET | `/api/health` | — | 載入狀態、資料筆數 |
 | GET | `/api/categories` | `q` | 符合的類別代碼與篇數 |
 | GET | `/api/authors/candidates` | `name` | **未實作**（設計保留）：OpenAlex 候選作者。見 [08](08-findings-limitations.md) L16 |
-| GET | `/api/timeline` | `entity_type`（目前只有 `category`）、`entity_id` | 每年篇數、`shift`（obs、null、ratio、p、`level`、`terms`）、`eras` |
-| GET | `/api/timeline/compare` | `entity_type`、`entity_id`、`a_from`、`a_to`、`b_from`、`b_to` | 兩段的篇數與 ↓／↑ 各 ≤ 5 個詞；區間不合法或某段 < 20 篇回 400 |
+| GET | `/api/timeline` | `entity_type`（目前只有 `category`）、`entity_id`、`text`（`title`／`title_abstract`，預設 `title`） | 每年篇數、`shift`（obs、null、ratio、p、`level`、`terms`；`title_abstract` 另有 `terms_title`、`abstract_terms`）、`eras` |
+| GET | `/api/timeline/compare` | `entity_type`、`entity_id`、`a_from`、`a_to`、`b_from`、`b_to`、`text` | 兩段的篇數與 ↓／↑ 各 ≤ 5 個詞；區間不合法或某段 < 20 篇回 400；`title_abstract` 但詞表未建回 409 |
 | GET | `/api/timeline/representatives` | 同上 + `year`、`k`（預設 5）、`n_candidates`（預設 20） | 代表作 + 查詢檢視器資料 |
 | GET | `/api/papers/{row}` | — | 單篇 metadata + OpenAlex 重要程度 |
 | POST | `/api/vertical` | `seed_row`、`scope`（`all`／`category`）、`scope_value`、`k`（預設 10） | `before`、`after` 兩個列表 + 兩組查詢檢視器資料 |

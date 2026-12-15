@@ -15,7 +15,9 @@ async function req(method, path, body) {
 const qs = (o) => new URLSearchParams(o).toString()
 export const api = {
   categories: (q = '') => req('GET', '/categories?' + qs({ q })),
-  timeline: (id) => req('GET', '/timeline?' + qs({ entity_type: 'category', entity_id: id })),
+  // text：用詞依據 'title'（預設，不帶參數，URL 與舊版相同）或 'title_abstract'
+  timeline: (id, text = 'title') =>
+    req('GET', '/timeline?' + qs({ entity_type: 'category', entity_id: id, ...(text !== 'title' ? { text } : {}) })),
   representatives: (id, year) =>
     req('GET', '/timeline/representatives?' + qs({ entity_type: 'category', entity_id: id, year, k: 5, n_candidates: 20 })),
   vertical: (seed_row, scope, scope_value) =>
@@ -29,8 +31,8 @@ export const api = {
     req('POST', '/search', { text, category, year_from, year_to, k }),
   relatedWork: (seed_row, rows) => req('POST', '/llm/related-work', { seed_row, rows }),
   // 兩段時間比較（batch2 契約 C1）
-  compare: (id, a, b) =>
-    req('GET', '/timeline/compare?' + qs({ entity_type: 'category', entity_id: id, a_from: a[0], a_to: a[1], b_from: b[0], b_to: b[1] })),
+  compare: (id, a, b, text = 'title') =>
+    req('GET', '/timeline/compare?' + qs({ entity_type: 'category', entity_id: id, a_from: a[0], a_to: a[1], b_from: b[0], b_to: b[1], ...(text !== 'title' ? { text } : {}) })),
   // OpenAlex 即時補抓（batch2 契約 C3）
   enrich: (rows, seed_row = null) => req('POST', '/openalex/enrich', { rows, seed_row }),
 }

@@ -35,15 +35,24 @@ export function handle(method, url, body) {
     const LV = (r, pv) => (r >= 3 && pv <= 0.01 ? 'major' : r >= 1.5 && pv <= 0.05 ? 'moderate' : 'stable')
     const TERMS = [null, { down: ['recurrent'], up: ['transformer', 'attention'] }, { down: ['recurrent neural', 'lstm'], up: ['pre-trained', 'language models', 'bert'] },
       { down: ['bert'], up: ['prompt'] }, { down: [], up: ['large language'] }]
+    // text=title_abstract（用詞依據：標題＋摘要）：2020 的 ↑ 多了只在摘要出現的 fine-tuning；cs.CV 模擬詞表未建立 → 退回標題
+    const want = q.get('text') === 'title_abstract' ? 'title_abstract' : 'title'
+    const missing = want === 'title_abstract' && id === 'cs.CV'
+    const ta = want === 'title_abstract' && !missing
+    const TA2020 = { down: ['recurrent neural', 'lstm'], up: ['pre-trained', 'language models', 'fine-tuning'] }
+    const eras = [{ from: 2018, to: 2019, label: ['recurrent', 'attention'], vs_prev: null },
+      { from: 2020, to: 2022, label: ['transformer', 'language models'], vs_prev: { down: ['recurrent', 'lstm'], up: ['transformer', 'language models'] } }]
+    if (ta) { eras[1].label = ['transformer', 'fine-tuning']; eras.forEach((e) => (e.abstract_terms = e.from === 2020 ? ['fine-tuning'] : [])) }
     return ok({
-      entity: { entity_type: 'category', entity_id: id, n_perm: 1000 },
+      entity: { entity_type: 'category', entity_id: id, n_perm: 1000, text: ta ? 'title_abstract' : 'title', text_requested: want,
+        abstract_status: want === 'title' ? null : missing ? 'missing' : 'ready' },
       years: YEARS.map((y, i) => {
         const ratio = [0, 1.6, 3.4, 0.8, 3.1][i], pv = [1, 0.04, 0.001, 0.3, 0.0004][i]
-        return { year: y, count: 3000 + i * 900, incomplete: y === 2022,
-          shift: i === 0 ? null : { obs: 0.2 + i * 0.05, null: 0.1, ratio, p: pv, prev_year: y - 1, null_sd: 0.01, level: LV(ratio, pv), terms: TERMS[i] } }
+        const shift = i === 0 ? null : { obs: 0.2 + i * 0.05, null: 0.1, ratio, p: pv, prev_year: y - 1, null_sd: 0.01, level: LV(ratio, pv), terms: TERMS[i] }
+        if (shift && ta) Object.assign(shift, { terms: y === 2020 ? TA2020 : TERMS[i], terms_title: TERMS[i], abstract_terms: y === 2020 ? ['fine-tuning'] : [] })
+        return { year: y, count: 3000 + i * 900, incomplete: y === 2022, shift }
       }),
-      eras: [{ from: 2018, to: 2019, label: ['recurrent', 'attention'], vs_prev: null },
-        { from: 2020, to: 2022, label: ['transformer', 'language models'], vs_prev: { down: ['recurrent', 'lstm'], up: ['transformer', 'language models'] } }],
+      eras,
     })
   }
   if (p === '/timeline/compare') {
@@ -52,8 +61,13 @@ export function handle(method, url, body) {
     const [a0, a1, b0, b1] = ['a_from', 'a_to', 'b_from', 'b_to'].map((k) => Number(q.get(k)))
     const cnt = (f, t) => YEARS.reduce((s, y, i) => s + (y >= f && y <= t ? 3000 + i * 900 : 0), 0)
     if (!(a0 <= a1 && a1 < b0 && b0 <= b1) || cnt(a0, a1) < 20 || cnt(b0, b1) < 20) return { status: 400, json: { detail: 'invalid_periods' } }
-    return ok({ a: { from: a0, to: a1, count: cnt(a0, a1) }, b: { from: b0, to: b1, count: cnt(b0, b1) },
-      terms: { down: ['recurrent', 'lstm', 'attention'], up: ['transformer', 'language models', 'pre-trained', 'prompt'] } })
+    const terms = { down: ['recurrent', 'lstm', 'attention'], up: ['transformer', 'language models', 'pre-trained', 'prompt'] }
+    const res = { a: { from: a0, to: a1, count: cnt(a0, a1) }, b: { from: b0, to: b1, count: cnt(b0, b1) }, terms }
+    if (q.get('text') === 'title_abstract') {
+      if (q.get('entity_id') === 'cs.CV') return { status: 409, json: { detail: 'abstract_terms_missing' } }
+      return ok({ ...res, terms: { ...terms, up: [...terms.up, 'fine-tuning'] }, terms_title: terms, abstract_terms: ['fine-tuning'], text: 'title_abstract' })
+    }
+    return ok(res)
   }
   if (p === '/timeline/representatives') {
     const y = q.get('year')

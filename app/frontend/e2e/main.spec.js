@@ -154,3 +154,41 @@ test('文字搜尋：首頁論文建議 → 搜尋頁（拼錯更正、類別／
   await page.getByTestId('search-result').first().locator('.paper-title').click()
   await expect(page).toHaveURL(/\/vertical\/\d+/)
 })
+
+test('用詞依據切換：標題 ↔ 標題＋摘要', async ({ page }) => {
+  await page.goto('/timeline/category/cs.CL?year=2020')
+  await expect(page.getByTestId('text-title')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('shift-line')).not.toContainText('fine-tuning')
+  await page.getByTestId('compare-go').click()
+  await expect(page.getByTestId('compare-result')).not.toContainText('fine-tuning')
+
+  await page.getByTestId('text-abs').click()
+  await expect(page).toHaveURL(/text=title_abstract/)
+  await expect(page).toHaveURL(/year=2020/)
+  await expect(page.getByTestId('text-abs')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('shift-line')).toContainText('fine-tuning')
+  await expect(page.getByTestId('shift-line').locator('.from-abs')).toHaveText('fine-tuning')
+  await expect(page.getByTestId('text-mode')).toContainText('加入摘要後才出現的詞')
+  await expect(page.getByTestId('era-strip').locator('.from-abs')).toHaveText('fine-tuning')
+  // 比較結果依新模式重算
+  await expect(page.getByTestId('compare-result').locator('.chip.from-abs')).toHaveText('fine-tuning')
+  await shot(page, '08-timeline-title-abstract')
+  // AI 解讀仍送標題模式的詞（快取鍵不變）
+  const req = page.waitForRequest((r) => r.url().includes('/api/llm/shift'))
+  await page.getByTestId('ai-go').click()
+  expect((await req).postDataJSON().terms.up).not.toContain('fine-tuning')
+  await expect(page.getByTestId('ai-headline')).toBeVisible()
+
+  await page.getByTestId('text-title').click()
+  await expect(page).not.toHaveURL(/text=/)
+  await expect(page.getByTestId('shift-line')).not.toContainText('fine-tuning')
+  await expect(page.locator('.from-abs')).toHaveCount(0)
+})
+
+test('用詞依據：類別沒有摘要詞表時退回標題並說明', async ({ page }) => {
+  await page.goto('/timeline/category/cs.CV?year=2020&text=title_abstract')
+  await expect(page.getByTestId('text-note')).toContainText('尚未建立摘要詞表')
+  await expect(page.getByTestId('text-title')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).not.toHaveURL(/text=/)
+  await expect(page.getByTestId('shift-line')).not.toContainText('fine-tuning')
+})

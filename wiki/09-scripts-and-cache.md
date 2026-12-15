@@ -48,6 +48,8 @@
 |---|---|---|
 | `timeline/category_<id>_<hash>.json` | 排列檢定結果（n_perm = 1,000）；鍵含資料簽章與 `CACHE_VERSION` | `services/timeline.py` |
 | `timeline/terms_category_<id>_<hash>.json` | 轉變詞、時期；鍵含參數、停用詞雜湊與 `TERMS_VERSION` | `services/terms.py` |
+| `timeline/termtable_ta_category_<id>_<hash>.npz` | 標題＋摘要的逐年詞頻（標題、只在摘要出現兩組計數）；鍵含資料簽章、權重、摘要停用詞雜湊與 `ABSTRACT_TERMS_VERSION` | `scripts/build_abstract_terms.py`；≤ 2 萬篇的類別由 `services/terms.py` 現算 |
+| `timeline/terms_ta_category_<id>_<hash>.json` | 「用詞依據：標題＋摘要」的轉變詞、時期 | `services/terms.py` |
 | `openalex.sqlite`（含 `-wal`、`-shm`） | OpenAlex 離線表 `works` | 爬蟲、即時補抓 |
 | `crawl_priority.npy` | 全量抓取的 row 順序 | 一次性產生，**不要覆蓋** |
 | `run_crawl.sh`、`crawl.log` | 背景抓取腳本與進度 log | 背景爬蟲，**不要停、不要刪** |

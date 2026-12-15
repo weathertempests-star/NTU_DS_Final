@@ -313,3 +313,156 @@ def test_compare_errors(store):
         svc.compare("category", "no.such", 2007, 2008, 2009, 2010, store=store)
     with pytest.raises(ValueError):
         svc.compare("galaxy", "hep-ph", 2007, 2008, 2009, 2010, store=store)
+
+
+# ---------------------------------------------------------------- 標題＋摘要模式（text="title_abstract"）
+
+TA_CAT = "nucl-ex"          # 小型資料約 2,600 篇：可在請求中現算
+
+
+def test_text_terms_abstract_only_and_stopwords():
+    t, a = terms.text_terms("Neural Machine Translation",
+                            r"We show that \emph{attention} mechanisms outperform baselines in neural machine translation.")
+    assert t == terms.title_terms("Neural Machine Translation")
+    assert "attention" in a and "attention mechanisms" in a
+    assert not (a & t)                                         # 標題已有的詞不重複計
+    assert not any(w in a for w in ("show", "baselines", "outperform"))   # 摘要停用詞
+    assert terms.text_terms("Neural Machine Translation", None) == (t, set())
+
+
+def _docs():
+    """2019 與 2020 的標題詞頻相同；fine-tuning 只在 2020 的摘要出現。"""
+    def year(n_ft):
+        docs = []
+        for i in range(40):
+            title = "Pre-trained language models" if i % 2 else "Machine translation with transformers"
+            ab = "We study fine-tuning of encoders." if i < n_ft else "We study encoders."
+            docs.append((title, ab))
+        docs.append(("Fine-tuning pre-trained models", ""))         # 讓 fine-tuning 進標題詞彙（錨）
+        docs.append(("Fine-tuning language models", ""))
+        docs.append(("Fine-tuning encoders", ""))
+        docs.append(("Fine-tuning transformers", ""))
+        return docs
+    return {2019: year(0), 2020: year(30)}
+
+
+def test_field_table_anchored_vocab_and_title_view():
+    docs = _docs()
+    docs[2020].append(("Machine translation with transformers", "zebra zebra zebra"))
+    ft = terms.build_field_table(docs)
+    plain = terms.build_table({y: [t for t, _ in d] for y, d in docs.items()})
+    assert ft.vocab == plain.vocab and "zebra" not in ft.vocab          # 只出現在摘要的詞不進詞彙
+    tv = ft.title_view()
+    assert np.array_equal(tv.counts, plain.counts) and np.array_equal(tv.totals, plain.totals)
+    assert np.allclose(tv.prior, plain.prior)
+    s1, s2 = ft.year_mask(2019, 2019), ft.year_mask(2020, 2020)
+    assert terms.shift_terms(tv, s1, s2, 5) == terms.shift_terms(plain, s1, s2, 5)
+    w0 = terms.build_field_table(docs, weight=0.0)                      # 權重 0 = 標題模式
+    assert terms.shift_terms(w0, s1, s2, 5) == terms.shift_terms(plain, s1, s2, 5)
+
+
+def test_field_table_abstract_signal_moves_term_up():
+    docs = _docs()
+    ft = terms.build_field_table(docs)
+    s1, s2 = ft.year_mask(2019, 2019), ft.year_mask(2020, 2020)
+    ta = terms.shift_terms(ft, s1, s2, 3)
+    tt = terms.shift_terms(ft.title_view(), s1, s2, 3)
+    assert "fine-tuning" in ta["up"] and "fine-tuning" not in tt["up"]
+    assert "fine-tuning" in terms._new_terms(ta, tt)
+
+
+def test_field_table_pool_and_npz_roundtrip(tmp_path):
+    import multiprocessing as mp
+    docs = _docs()
+    a = terms.build_field_table(docs, chunk=7)
+    with mp.Pool(2) as pool:
+        b = terms.build_field_table(docs, pool=pool, chunk=7)
+    assert np.array_equal(a.counts_abs, b.counts_abs) and np.array_equal(a.totals_abs, b.totals_abs)
+    p = tmp_path / "t.npz"
+    terms.save_field_table(p, a, "sig1")
+    c = terms.load_field_table(p, "sig1")
+    assert c.vocab == a.vocab and np.array_equal(c.counts, a.counts) and np.array_equal(c.prior, a.prior)
+    assert terms.load_field_table(p, "other") is None
+    assert terms.load_field_table(tmp_path / "missing.npz") is None
+
+
+def test_title_mode_params_unchanged(store):
+    """標題模式的參數鍵與簽章不可變（timeline 快取與 /llm/shift 離線快取都靠它）。"""
+    assert set(terms._params()) == {"v", "alpha0", "min_count", "z_min", "merge_share", "year_k", "era_label_k",
+                                    "era_vs_k", "max_bounds", "min_era_years", "stop"}
+    rows, _ = svc.entity_rows(store, "category", TA_CAT)
+    by = svc._rows_by_year(store, rows)
+    assert terms.data_signature(store, by) == terms.data_signature(store, by, text="title")
+    assert terms.data_signature(store, by, text="title_abstract") != terms.data_signature(store, by)
+    with pytest.raises(ValueError):
+        terms._params("abstract")
+
+
+def test_timeline_title_abstract(store, tmp_path, monkeypatch):
+    plain = svc.timeline("category", TA_CAT, store=store, cache_dir=tmp_path, n_perm=100)
+    assert plain["entity"]["text"] == "title" and plain["entity"]["abstract_status"] is None
+    for y in plain["years"]:
+        if y["shift"]:
+            assert "terms_title" not in y["shift"] and "abstract_terms" not in y["shift"]
+    out = svc.timeline("category", TA_CAT, store=store, cache_dir=tmp_path, n_perm=100, text="title_abstract")
+    ent = out["entity"]
+    assert ent["text"] == ent["text_requested"] == "title_abstract" and ent["abstract_status"] == "ready"
+    assert [y["count"] for y in out["years"]] == [y["count"] for y in plain["years"]]
+    for y, p in zip(out["years"], plain["years"]):
+        if y["shift"]:
+            assert y["shift"]["terms_title"] == p["shift"]["terms"]          # 給 /llm/shift 的詞不變
+            assert y["shift"]["ratio"] == p["shift"]["ratio"]                # 轉向強度仍來自標題向量
+            new = [w for s in ("down", "up") for w in y["shift"]["terms"][s] if w not in p["shift"]["terms"][s]]
+            assert sorted(set(new)) == sorted(y["shift"]["abstract_terms"])
+    assert [(e["from"], e["to"]) for e in out["eras"]] == [(e["from"], e["to"]) for e in plain["eras"]]
+    assert all("abstract_terms" in e for e in out["eras"])
+    assert list(tmp_path.glob(f"termtable_ta_category_{TA_CAT}_*.npz"))
+    assert list(tmp_path.glob(f"terms_ta_category_{TA_CAT}_*.json"))
+    assert len(list(tmp_path.glob(f"terms_category_{TA_CAT}_*.json"))) == 1   # 標題模式的檔案不受影響
+
+    # 第二次：行程內快取清掉後讀磁碟，不重建
+    svc._mem_cache.clear()
+    terms.reset_cache()
+    monkeypatch.setattr(terms, "build_field_table", lambda *a, **k: pytest.fail("rebuilt"))
+    again = svc.timeline("category", TA_CAT, store=store, cache_dir=tmp_path, n_perm=100, text="title_abstract")
+    assert again["years"] == out["years"] and again["eras"] == out["eras"]
+
+
+def test_timeline_title_abstract_fallback_when_missing(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(terms, "ABSTRACT_LIVE_MAX", 0)
+    plain = svc.timeline("category", TA_CAT, store=store, cache_dir=tmp_path, n_perm=100)
+    out = svc.timeline("category", TA_CAT, store=store, cache_dir=tmp_path, n_perm=100, text="title_abstract")
+    assert out["entity"]["text"] == "title" and out["entity"]["text_requested"] == "title_abstract"
+    assert out["entity"]["abstract_status"] == "missing"
+    assert out["years"] == plain["years"] and out["eras"] == plain["eras"]
+    with pytest.raises(terms.AbstractTableMissing):
+        svc.compare("category", TA_CAT, 2007, 2008, 2009, 2010, store=store, text="title_abstract",
+                    cache_dir=tmp_path)
+
+
+def test_compare_title_abstract(store, tmp_path):
+    plain = svc.compare("category", TA_CAT, 2007, 2008, 2009, 2010, store=store)
+    assert set(plain) == {"a", "b", "terms"}
+    out = svc.compare("category", TA_CAT, 2007, 2008, 2009, 2010, store=store, text="title_abstract",
+                      cache_dir=tmp_path)
+    assert out["terms_title"] == plain["terms"] and out["text"] == "title_abstract"
+    assert out["abstract_terms"] == terms._new_terms(out["terms"], plain["terms"])
+    assert out["a"] == plain["a"] and out["b"] == plain["b"]
+
+
+def test_build_abstract_terms_script(store, tmp_path):
+    from app.backend.scripts import build_abstract_terms as script
+    assert script.main(["--data", str(SMALL_DATA), "--cache", str(SMALL_CACHE), "--categories", TA_CAT,
+                        "--out", str(tmp_path), "--workers", "1"]) == 0
+    files = list(tmp_path.glob(f"termtable_ta_category_{TA_CAT}_*.npz"))
+    assert len(files) == 1
+    assert script.build_one(store, TA_CAT, tmp_path, workers=1) == "skip"       # 簽章相符就跳過
+    # 服務直接讀腳本寫的檔，不現算
+    import app.backend.services.terms as t
+    orig = t.build_field_table
+    try:
+        t.build_field_table = lambda *a, **k: pytest.fail("rebuilt")
+        out = svc.timeline("category", TA_CAT, store=store, cache_dir=tmp_path, n_perm=100, text="title_abstract")
+    finally:
+        t.build_field_table = orig
+    assert out["entity"]["abstract_status"] == "ready"

@@ -2,7 +2,7 @@
 // 時期條：放在長條圖上方，寬度依年份數與圖表的年份軸對齊；每段最多 2 個詞（契約 C1 的 eras）
 import { computed } from 'vue'
 const props = defineProps({
-  eras: { type: Array, required: true }, // [{from, to, n, label, vs_prev}]，已裁到目前顯示的年份
+  eras: { type: Array, required: true }, // [{from, to, n, label, vs_prev, abstract_terms?}]，已裁到目前顯示的年份
   total: { type: Number, required: true }, // 目前顯示的年份數
   first: Number, // 資料的第一年，用來把第一段寫成「≤2014」
   left: { type: Number, default: 0 },
@@ -25,7 +25,7 @@ const segs = computed(() => props.eras.map((e, i) => {
     <button v-for="(s, i) in segs" :key="s.from" type="button" class="era" :class="{ alt: i % 2 }" :style="{ width: s.width + '%' }"
             :title="s.tip" :aria-label="s.tip" @click="emit('pick', i)">
       <span class="era-y num">{{ s.span }}</span>
-      <span class="era-l">{{ words(s.label) }}</span>
+      <span class="era-l"><template v-for="(w, wi) in (s.label ?? []).slice(0, 2)" :key="w"><template v-if="wi"> · </template><span :class="{ 'from-abs': (s.abstract_terms ?? []).includes(w) }">{{ w }}</span></template></span>
     </button>
   </div>
 </template>

@@ -135,3 +135,21 @@ def test_representatives_errors(client):
                       params={**base, "year": 2009, "rank_by": "bad"}).status_code == 422
     assert client.get("/api/timeline/representatives",
                       params={**base, "year": 2009, "engine": "nope"}).status_code == 400
+
+
+def test_timeline_text_param(client):
+    assert client.get("/api/timeline", params={"entity_id": "nucl-ex", "text": "bogus"}).status_code == 422
+    r = client.get("/api/timeline", params={"entity_id": "nucl-ex", "text": "title_abstract"})
+    assert r.status_code == 200 and r.json()["entity"]["abstract_status"] == "ready"
+    base = {"entity_id": "nucl-ex", "a_from": 2007, "a_to": 2008, "b_from": 2009, "b_to": 2010}
+    r = client.get("/api/timeline/compare", params={**base, "text": "title_abstract"})
+    assert r.status_code == 200 and {"terms", "terms_title", "abstract_terms", "text"} <= set(r.json())
+
+
+def test_compare_text_missing_table_409(client, monkeypatch):
+    monkeypatch.setattr(terms_svc, "ABSTRACT_LIVE_MAX", 0)
+    base = {"entity_id": "nucl-ex", "a_from": 2007, "a_to": 2008, "b_from": 2009, "b_to": 2010}
+    r = client.get("/api/timeline/compare", params={**base, "text": "title_abstract"})
+    assert r.status_code == 409 and r.json()["detail"] == "abstract_terms_missing"
+    r = client.get("/api/timeline", params={"entity_id": "nucl-ex", "text": "title_abstract"})
+    assert r.status_code == 200 and r.json()["entity"]["abstract_status"] == "missing"
