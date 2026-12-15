@@ -172,7 +172,7 @@ python -m app.backend.scripts.prepare_data Dataset/arxiv app/data_cache
 python -m app.backend.scripts.build_title_index
 ```
 
-沒建也能跑，只是首頁不會列出論文、`/search` 頁會提示要先建索引。filtered ANN（`router` 引擎）的索引在第一次搜尋時於背景建立（全量單獨跑約 3 秒，與其他請求同時進行時可到 20 秒；建好前自動改用精確搜尋），不必另外執行。`python -m app.backend.warmup` 會一併觸發。
+沒建也能跑，只是首頁會提示「尚未建立標題索引」、`/search` 頁會提示要先建索引。filtered ANN（`router` 引擎）的索引在後端啟動時於背景建立（全量單獨跑約 3 秒，與其他請求同時進行時可到 20 秒；建好前自動改用精確搜尋），不必另外執行。`python -m app.backend.warmup` 會一併觸發。
 
 ### （選用）抓 OpenAlex 引用資料
 
@@ -195,7 +195,9 @@ python -m app.backend.openalex.crawler --label cs.CL --limit 500   # 先抓 500 
 python -m uvicorn app.backend.main:app --port 8000
 ```
 
-看到 `Application startup complete.` 就代表啟動了。資料是在**第一次請求時**才載入記憶體（約 4 GB），所以第一個請求會等數十秒。另開一個終端機確認：
+看到 `Application startup complete.` 就代表啟動了。啟動後會在背景預熱（載入資料約 4 GB、標題索引、OpenAlex 快照，並建立 filtered ANN 索引），全量約 1 分鐘；看到 `prewarm done` 之後請求就不必再等。預熱完成前送出的第一個請求會等它完成。
+
+> 更新程式碼（`git pull`）之後一定要**重新啟動 uvicorn**：沒有加 `--reload` 的後端會一直跑舊程式。例如首頁輸入論文標題時出現「後端沒有論文搜尋 API」，就是後端還是更新前啟動的。另開一個終端機確認：
 
 Windows (PowerShell)：
 
@@ -287,7 +289,7 @@ python -m app.backend.scripts.prepare_data Dataset/arxiv_small app/data_cache_sm
 python -m pytest app/backend -q
 ```
 
-預期結果：`277 passed, 1 skipped`（12/14）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
+預期結果：`284 passed, 1 skipped`（12/15）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
 
 > 沒有建小型資料時，大部分測試會被自動 skip，不算失敗。
 
@@ -304,7 +306,7 @@ npx playwright install chromium
 
 ```bash
 npx playwright test
-# 預期：6 passed
+# 預期：7 passed
 ```
 
 **真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。兩個測試把 12/15 demo 會點的路徑全部點過一次：
@@ -354,6 +356,7 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 | `ModuleNotFoundError: No module named 'app'` | 沒有在 repo 根目錄執行。`uvicorn`、`pytest`、`python -m app...` 都要在根目錄跑。 |
 | `ModuleNotFoundError: No module named 'fastapi'`（或其他套件），或 `uvicorn` / `pytest` 找不到指令 | 沒有啟用 venv。執行第 4 節的啟用指令（命令列前面要有 `(.venv)`）。 |
 | `pip install` 找不到 `numpy` 等套件的版本 | Python 版本太舊，請用 3.11 以上（建議 3.13）。 |
+| 首頁打論文標題沒有列出論文，或 `/search` 頁顯示「後端沒有論文搜尋 API」 | 後端是更新前啟動的舊行程（`/api/search` 回 404）。關掉它重新啟動 uvicorn；若顯示「尚未建立標題索引」，執行 `python -m app.backend.scripts.build_title_index`。 |
 | uvicorn 出現 `address already in use` / `WinError 10048` | 8000 port 已被佔用（可能是另一個還開著的後端）。關掉它，或改用 `--port 8001` 並把 `app/frontend/vite.config.js` 的 proxy 目標一起改成 8001。 |
 | Playwright 出現 `Port 5199 is already in use`（或 5198） | 之前的 Vite 還沒關（設定用 `--strictPort`，不會自動換 port）。關掉那個終端機或程序後再跑。 |
 | 前端畫面出現「無法連線」或 API 錯誤 | 確認後端正在跑，且第 7 節的 health 檢查有回應。 |

@@ -3,7 +3,7 @@
 // 條件放在網址（/search?q=&cat=&from=&to=），可分享、可返回。
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api } from '../api.js'
+import { api, searchErrorText } from '../api.js'
 import { nameOf } from '../lib/categories.js'
 import { authorsShort } from '../lib/format.js'
 import QueryInspector from '../components/QueryInspector.vue'
@@ -47,7 +47,7 @@ async function run() {
   } catch (e) {
     if (my !== token) return
     if (e.status === 503 && e.detail === 'search_index_missing') state.value = 'noindex'
-    else { state.value = 'error'; errMsg.value = e.detail || String(e) }
+    else { state.value = 'error'; errMsg.value = searchErrorText(e) }
   }
 }
 function soon() { clearTimeout(timer); timer = setTimeout(run, 300) }
@@ -60,6 +60,7 @@ function why(p) {
   const out = []
   if (p.lexical_rank) out.push(`標題詞比對第 ${p.lexical_rank} 名`)
   if (p.vector_rank) out.push(`向量相似第 ${p.vector_rank} 名`)
+  if (p.exact_title) out.unshift('標題完全相符')
   return out.join('・')
 }
 function clearFilters() { cat.value = ''; from.value = null; to.value = null }
@@ -67,7 +68,7 @@ function clearFilters() { cat.value = ''; from.value = null; to.value = null }
 <template>
   <section class="stack" style="padding-top:28px">
     <h1 style="font-size:30px;margin:0">搜尋論文</h1>
-    <p class="mute" style="margin:0">輸入標題裡的詞，拼錯或沒打完也可以；可再限定類別與年份。結果融合「標題詞比對」與「向量相似度」兩份清單。</p>
+    <p class="mute" style="margin:0">輸入標題裡的詞，拼錯或沒打完也可以；可再限定類別與年份。結果融合「標題詞比對」與「向量相似度」兩份清單，並參考被引數。</p>
 
     <form class="sform card" @submit.prevent="run" role="search">
       <input class="input big" type="text" v-model="text" data-testid="search-input" autofocus

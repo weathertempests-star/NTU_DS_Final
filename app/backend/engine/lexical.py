@@ -317,8 +317,14 @@ class TitleIndex:
 
     # ---- 搜尋 ----
     def search(self, text: str, elig: np.ndarray | None = None, top: int = 200,
-               terms: list[TermMatch] | None = None) -> LexicalResult:
-        """BM25 風格的標題搜尋；elig（遞增 row ids）給定時只回傳其中的列。"""
+               terms: list[TermMatch] | None = None, prior: np.ndarray | None = None,
+               prior_w: float = 0.0) -> LexicalResult:
+        """BM25 風格的標題搜尋；elig（遞增 row ids）給定時只回傳其中的列。
+
+        prior（每列 0–1 的先驗，例如被引數）給定時，分數乘上 (1 + prior_w · prior)。
+        BM25 只看詞與標題長度，單一常見詞（如 attention）會有上千篇同分；先驗讓同分或接近同分的
+        標題依重要程度排序，又不會蓋過「多對中一個查詢詞」的差距。
+        """
         terms = self.analyze(text) if terms is None else terms
         all_r, all_w = [], []
         for tm in terms:
@@ -349,6 +355,8 @@ class TitleIndex:
         s = np.bincount(inv, weights=np.concatenate(all_w)).astype(np.float32)
         ln = self.lens[u].astype(np.float32)
         s *= (BM25_K1 + 1) / (1 + BM25_K1 * (1 - BM25_B + BM25_B * ln / self.avg_len))
+        if prior is not None and prior_w:
+            s *= 1 + prior_w * prior[u]
         u = u.astype(np.int64)
         if len(u) > top:
             keep = np.argpartition(-s, top - 1)[:top]

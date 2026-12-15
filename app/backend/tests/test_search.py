@@ -168,3 +168,50 @@ def test_api_errors(client, monkeypatch):
     monkeypatch.setattr(svc, "get_title_index", missing)
     r = client.post("/api/search", json={"text": "graph"})
     assert r.status_code == 503 and r.json()["detail"] == "search_index_missing"
+
+
+# ---------------------------------------------------------------- 被引數先驗、標題完全相符
+
+def test_prior_reorders_single_word_query(store, index, engine):
+    """單一常見詞：給某篇高先驗，它應該排到第一（模擬 attention → Attention Is All You Need）。"""
+    base = run(store, index, engine, "model", k=20, prior=None)
+    assert base["query"]["citation_prior"] is False
+    top_lex = max(p["lexical"] for p in base["results"] if p["lexical"] is not None)
+    tied = [p["row"] for p in base["results"] if p["lexical"] == top_lex]
+    assert len(tied) >= 2, "需要詞比對同分的標題"
+    target = tied[-1]
+    prior = np.zeros(store.n, dtype=np.float32)
+    prior[target] = 1.0
+    out = run(store, index, engine, "model", k=20, prior=prior)
+    assert out["query"]["citation_prior"] is True
+    before = [p["row"] for p in base["results"]].index(target)
+    after = [p["row"] for p in out["results"]].index(target)
+    hit = out["results"][after]
+    assert hit["lexical_rank"] == 1 and after < before   # 同分中排第一，融合名次也往前
+
+
+def test_exact_title_beats_prior(store, index, engine):
+    """查詢與某篇標題完全相同（至少 3 個詞）時，那篇排第一，即使其他論文先驗都是 1。"""
+    row = next(r for r in range(100, LIMIT) if len(svc.normalize_title(store.payload(r)["title"]).split()) >= 4)
+    title = store.payload(row)["title"]
+    prior = np.ones(store.n, dtype=np.float32)
+    prior[row] = 0.0
+    out = run(store, index, engine, title.upper() + " ", k=5, prior=prior)
+    assert out["results"][0]["row"] == row and out["results"][0]["exact_title"] is True
+    assert all(not p["exact_title"] for p in out["results"][1:]
+               if svc.normalize_title(p["title"]) != svc.normalize_title(title))
+
+
+def test_exact_title_needs_three_words(store, index, engine):
+    out = run(store, index, engine, "graph", k=5)
+    assert not any(p["exact_title"] for p in out["results"])
+
+
+def test_normalize_and_corrected_text():
+    assert svc.normalize_title("Attention Is All You Need!") == "attention is all you need"
+    tm = lx.TermMatch(token="atention", variants=[], correction="attention", prefix=False, head="attention")
+    assert svc.corrected_text("Atention is all you need", [tm]) == "attention is all you need"
+
+
+def test_citation_prior_none_without_openalex(store):
+    assert svc.citation_prior(store) is None

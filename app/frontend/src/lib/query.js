@@ -113,7 +113,8 @@ export function describeQuery(query, purpose = null, context = {}) {
     if (tags.length) parts.push({ t: '在 ' }, { tags }, { t: ' 的 ' })
     else parts.push({ t: '在全部 ' })
     const how = query?.mode === 'lexical' ? '標題詞比對（容錯）' : query?.mode === 'vector' ? '向量相似度' : '標題詞比對（容錯）與向量相似度'
-    parts.push({ n: eligible }, { t: ` 篇中，依${how}取前 ` }, { n: k }, { t: ' 篇' })
+    const prior = query?.citation_prior ? '並參考被引數' : ''
+    parts.push({ n: eligible }, { t: ` 篇中，依${how}${prior}取前 ` }, { n: k }, { t: ' 篇' })
   } else {
     const k = cap(query?.requested_k ?? query?.k)
     if (tags.length) parts.push({ t: '在 ' }, { tags }, { t: ' 的 ' })

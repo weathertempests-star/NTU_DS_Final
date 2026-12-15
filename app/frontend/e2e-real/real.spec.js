@@ -168,3 +168,25 @@ test('demo 快取：範例 chip、轉向解讀、建議卡片、Attention 種子
   await page.getByTestId('order-llm').click()
   await expect(page.getByTestId('rel-legend')).toBeVisible()
 })
+
+test('真實後端：論文搜尋（拼錯更正、被引數先驗、標題完全相符、filter）', async ({ page }) => {
+  test.setTimeout(300000)
+  await page.goto('/')
+  // 首頁：單一常見詞 → 論文建議第一篇是 Attention Is All You Need（被引數先驗）
+  await page.getByTestId('cat-input').fill('atention')
+  await expect(page.getByTestId('paper-suggest')).toBeVisible()
+  await expect(page.getByTestId('paper-suggest')).toContainText('已更正 atention → attention')
+  await expect(page.getByTestId('paper-suggest').locator('.paper-sug').first()).toContainText('Attention Is All You Need')
+  await shot(page, '07-home-paper-suggest', false)
+  // 搜尋頁：完整標題 → 標題完全相符排第一
+  await page.goto('/search?q=' + encodeURIComponent('Not All Attention Is All You Need'))
+  await expect(page.getByTestId('search-result').first()).toContainText('Not All Attention Is All You Need')
+  await expect(page.getByTestId('search-result').first()).toContainText('標題完全相符')
+  // 類別＋年份 filter：每筆都符合
+  await page.goto('/search?q=graph%20neural%20netw&cat=cs.LG&from=2019&to=2020')
+  await expect(page.getByTestId('search-result').first()).toBeVisible()
+  const metas = await page.getByTestId('search-result').locator('.paper-meta').allTextContents()
+  expect(metas.length).toBeGreaterThan(5)
+  for (const m of metas) expect(m).toMatch(/20(19|20)-/)
+  await shot(page, '08-search')
+})

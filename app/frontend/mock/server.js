@@ -127,9 +127,9 @@ export function handle(method, url, body) {
     const hits = elig.filter((x) => words.some((w) => x.title.toLowerCase().includes(w))).slice(0, body.k || 20)
     return ok({
       query: { ...qi(`text: ${text} (anchor centroid of ${hits.length} title matches)`, conds.length ? { and: conds } : null, elig.length),
-        purpose: 'search', text, mode: 'hybrid', vector_source: 'anchor', k: body.k || 20, engine: 'router/pca96',
+        purpose: 'search', text, mode: 'hybrid', vector_source: 'anchor', k: body.k || 20, engine: 'router/pca96', citation_prior: true,
         terms: words.map((w) => ({ token: w, prefix: false, variants: [{ word: w, sim: 1, df: 1 }] })), corrections: fixes },
-      results: hits.map((x, i) => ({ ...x, abstract: undefined, score: 0.03 - i * 0.001, similarity: 0.8 - i * 0.05, lexical: 5 - i, lexical_rank: i + 1, vector_rank: i + 1 })),
+      results: hits.map((x, i) => ({ ...x, abstract: undefined, score: 0.03 - i * 0.001, similarity: 0.8 - i * 0.05, lexical: 5 - i, lexical_rank: i + 1, vector_rank: i + 1, exact_title: false })),
     })
   }
   // 契約 C3：OpenAlex 即時補抓（/openalex/coverage 前端已不呼叫，不 mock）

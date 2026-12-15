@@ -151,14 +151,14 @@ def _signature(db: Path):
 
 def _empty_snapshot(key: np.ndarray | None) -> dict:
     return {"key": key, "n": 0, "fetched": np.zeros(0, dtype=bool), "ok": np.zeros(0, dtype=bool),
-            "data": {}, "cov": {}}
+            "cbc": np.zeros(0, dtype=np.int32), "data": {}, "cov": {}}
 
 
 def _build_snapshot(db: Path, key: np.ndarray | None, total: dict | None) -> dict:
     """掃一次表（status 為 ok／not_found 的列）。
 
-    回傳 {"key", "n", "fetched": bool[n], "ok": bool[n], "data": {組別鍵: 排序後的被引數},
-    "cov": {組別鍵: 抓取覆蓋率}}；n = 資料集列數（沒有 key 時取表內最大 row + 1）。
+    回傳 {"key", "n", "fetched": bool[n], "ok": bool[n], "cbc": int32[n]（每列被引數，未知為 -1），
+    "data": {組別鍵: 排序後的被引數}, "cov": {組別鍵: 抓取覆蓋率}}；n = 資料集列數（沒有 key 時取表內最大 row + 1）。
     """
     snap = _empty_snapshot(key)
     con = _connect(db)
@@ -187,7 +187,9 @@ def _build_snapshot(db: Path, key: np.ndarray | None, total: dict | None) -> dic
     fetched[rows] = True
     ok = np.zeros(n, dtype=bool)
     ok[rows[is_ok]] = True
-    snap.update(n=n, fetched=fetched, ok=ok)
+    per_row = np.full(n, -1, dtype=np.int32)
+    per_row[rows] = np.minimum(cbc, np.iinfo(np.int32).max).astype(np.int32)
+    snap.update(n=n, fetched=fetched, ok=ok, cbc=per_row)
     if key is None or not total:
         return snap
     k = key[rows]
@@ -252,6 +254,22 @@ def warm() -> None:
         _snapshot()
     except Exception:       # 預熱失敗不影響請求：之後的 importance 會照常同步建立
         pass
+
+
+def citation_counts() -> np.ndarray | None:
+    """每列的被引數（int32[n]，未抓到或 status 不是 ok 為 -1），與 importance 共用同一份快照。
+
+    還沒有快照時同步建立（全量冷啟動要數秒到數十秒；後端啟動時 main.py 會在背景先建）。
+    沒有資料庫、讀取失敗或完全沒有被引數時回 None。回傳的陣列不可修改。
+    """
+    try:
+        snap = _snapshot()
+    except Exception:
+        return None
+    c = snap.get("cbc")
+    if c is None or not len(c) or not (c >= 0).any():
+        return None
+    return c
 
 
 def _wait_refresh(timeout: float = 30.0) -> None:

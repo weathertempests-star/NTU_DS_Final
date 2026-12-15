@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api.js'
+import { api, searchErrorText } from '../api.js'
 import { nameOf, groupOf, FEATURED } from '../lib/categories.js'
 import { num, authorsShort } from '../lib/format.js'
 import { isLlmOff, AI } from '../lib/llm.js'
@@ -56,7 +56,8 @@ const fuzzyCats = computed(() => catMatch.value.fuzzy)
 
 // 論文：輸入 3 個字以上就查 /search（模糊標題比對 + filtered ANN），列前幾篇
 const papers = ref(null)
-const paperState = ref('idle') // idle | loading | ready | off（索引未建或失敗時不顯示）
+const paperState = ref('idle') // idle | loading | ready | off（失敗：paperErr 說明原因）
+const paperErr = ref('')
 let pTimer = null, pToken = 0
 watch(term, (t) => {
   clearTimeout(pTimer)
@@ -67,7 +68,7 @@ watch(term, (t) => {
     try {
       const r = await api.search(q.value.trim(), { k: 4 })
       if (my === pToken) { papers.value = r; paperState.value = 'ready' }
-    } catch (e) { if (my === pToken) { papers.value = null; paperState.value = 'off' } }
+    } catch (e) { if (my === pToken) { papers.value = null; paperState.value = 'off'; paperErr.value = searchErrorText(e) } }
   }, 250)
 })
 function goSearch(extra = {}) { router.push({ path: '/search', query: { q: q.value.trim(), ...extra } }) }
@@ -129,14 +130,16 @@ async function parse() {
           </li>
         </ul>
         <div v-if="matches.length && fuzzyCats" class="mute small" style="padding:2px 12px 4px">↑ 沒有完全符合的類別，以上是拼法相近的類別。</div>
-        <div v-else-if="all && !matches.length && !papers?.results?.length" class="mute" style="padding:10px 12px">沒有符合「{{ q.trim() }}」的類別。</div>
+        <div v-else-if="all && !matches.length && !papers?.results?.length && paperState !== 'loading'" class="mute" style="padding:10px 12px">沒有符合「{{ q.trim() }}」的類別。</div>
+        <div v-if="paperState === 'loading' && !papers" class="mute small" style="padding:6px 12px" data-testid="paper-loading">搜尋論文標題中…（後端剛啟動時第一次較久）</div>
+        <div v-if="paperState === 'off'" class="mute small paper-err" data-testid="paper-error">{{ paperErr }}</div>
         <div v-if="papers?.results?.length" class="papers" data-testid="paper-suggest">
           <div class="eyebrow" style="padding:6px 12px 2px">論文
             <span v-if="papers.query.corrections.length" class="mute" style="text-transform:none">・已更正 {{ papers.query.corrections.map((c) => c.from + ' → ' + c.to).join('、') }}</span>
           </div>
           <router-link v-for="p in papers.results" :key="p.row" :to="`/vertical/${p.row}`" class="sug paper-sug">
             <span class="ptitle">{{ p.title }}</span>
-            <span class="mute small">{{ authorsShort(p.authors, 2) }}・{{ p.v1?.slice(0, 4) }}</span>
+            <span class="mute small">{{ authorsShort(p.authors, 2) }}・{{ p.v1?.slice(0, 4) }}<template v-if="p.importance?.cited_by_count != null">・被引 {{ num(p.importance.cited_by_count) }}</template></span>
           </router-link>
           <a href="#" class="sug more" data-testid="search-all" @click.prevent="goSearch()">在論文中搜尋「{{ q.trim() }}」→</a>
         </div>
@@ -219,6 +222,7 @@ async function parse() {
 .sug.on { background:var(--accent-soft) }
 .papers { border-top:1px solid var(--line); margin-top:6px; padding-top:2px }
 .paper-sug { flex-direction:column; gap:1px }
+.paper-err { padding:6px 12px; color:var(--danger, #c0392b) }
 .paper-sug .ptitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .sug.more { color:var(--accent); font-weight:600 }
 .nl { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 8px 4px; border-top:1px solid var(--line); margin-top:6px }
