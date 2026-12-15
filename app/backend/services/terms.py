@@ -23,6 +23,14 @@
   依年份排序後丟掉會讓任一時期少於 MIN_ERA_YEARS 年的分界（保留較早的）。
   label = 該時期相對其他年份最突出的詞；vs_prev = 相對前一時期的 ↓／↑。
 
+標題＋摘要模式（text = "title_abstract"，選用；預設仍是標題）：
+  詞彙以標題為錨（標題裡合計 ≥ MIN_COUNT 次的詞才算），每篇論文的詞若在標題出現計 1，只在摘要出現計
+  ABSTRACT_WEIGHT（0.5）；摘要另濾 ABSTRACT_STOPWORDS（show、baselines、accuracy…）。之後的 z 分數與選詞規則
+  完全相同（加權後的 z 是排序用分數，不是嚴格的統計量）。只改「用詞」：轉向強度、程度與時期分界仍依標題向量。
+  詞表 FieldTable 存在 `<cache>/timeline/termtable_ta_<type>_<id>_<hash>.npz`（scripts/build_abstract_terms.py
+  預先建立；篇數 ≤ ABSTRACT_LIVE_MAX 的類別也可在請求中現算），結果存在 `terms_ta_*.json`。標題模式的參數、
+  簽章與快取檔完全不變，/llm/shift 的離線快取不受影響。
+
 快取：逐年轉變詞與時期另存 `<cache>/timeline/terms_<type>_<id>_<hash>.json`（鍵含資料簽章、參數、
   停用詞與 TERMS_VERSION），不動 timeline.py 的 CACHE_VERSION。詞頻表（讀標題最花時間）另有行程內 LRU，
   給 /timeline/compare 重複使用。
@@ -103,6 +111,26 @@ english chinese arabic polish german french spanish hindi bengali urdu persian j
 indonesian turkish russian italian portuguese dutch korean czech swedish greek hebrew tamil telugu
 """.split())
 
+# ---------------------------------------------------------------- 標題＋摘要模式（text = "title_abstract"）
+# 詞彙仍以標題為錨（標題裡合計 ≥ MIN_COUNT 次的詞），摘要只替這些詞「加票」：
+# 一篇論文的詞若只出現在摘要、不在標題，以 ABSTRACT_WEIGHT 計入。不錨定時摘要的套話（achieves、baselines…）
+# 會大量進榜；權重 1.0 時 accuracy、experiments 之類仍會冒出，所以另有只對摘要生效的停用詞。
+TEXT_MODES = ("title", "title_abstract")
+ABSTRACT_TERMS_VERSION = 1   # 摘要詞的計算規則改變時加一（只影響 _ta_ 快取，不動標題模式）
+ABSTRACT_WEIGHT = 0.5        # 只出現在摘要的詞的權重（標題 = 1）
+ABSTRACT_LIVE_MAX = 20_000   # 沒有預先建好的詞表時，篇數 ≤ 此值的類別在請求中現算（約 30 秒）
+
+ABSTRACT_STOPWORDS = frozenset("""
+show shows shown showing present presents presented presenting work works existing experiment experiments
+demonstrate demonstrates demonstrated demonstrating achieve achieves achieved achieving outperform outperforms
+outperformed outperforming benchmark benchmarks baseline baselines accuracy following combination obtain
+obtained obtains obtaining provide provides provided providing consider considered considering find finds
+found finding investigate investigates investigated particular example examples well known able due order
+number terms significant significantly extensive previous prior current furthermore moreover propose
+proposes allow allows allowed allowing achieve leads lead leading various wide widely compared standard
+code available publicly apply applying
+""".split())
+
 # ---------------------------------------------------------------- 斷詞
 
 _ACCENT = re.compile(r"\\[\"'`^~=.]\s*(?:\{\s*([A-Za-z])\s*\}|([A-Za-z]))")   # \"o、\'{e}
@@ -145,6 +173,15 @@ def title_terms(title: str) -> set[str]:
             if i + 1 < len(toks) and _is_content(t, 2) and _is_content(toks[i + 1], 2):
                 out.add(f"{t} {toks[i + 1]}")
     return out
+
+
+def text_terms(title: str, abstract: str | None) -> tuple[set[str], set[str]]:
+    """(標題詞, 只出現在摘要的詞)。摘要用與標題相同的斷詞；含 ABSTRACT_STOPWORDS 任一字的詞丟掉。"""
+    t = title_terms(title)
+    if not abstract:
+        return t, set()
+    a = {w for w in title_terms(abstract) - t if not (set(w.split()) & ABSTRACT_STOPWORDS)}
+    return t, a
 
 
 def _norm_word(w: str) -> str:
@@ -246,6 +283,104 @@ def build_table(titles_by_year: Mapping[int, list[str]], min_count: int = MIN_CO
                      prior=alpha0 * bg[keep].astype(np.float64) / bg_total)
 
 
+@dataclass
+class FieldTable(TermTable):
+    """標題＋摘要的逐年詞頻：counts = counts_title + weight · counts_abs（vocab 與標題詞頻表相同）。
+
+    counts_abs = 該年「詞只在摘要、不在標題」的篇數；totals_abs = 這類命中（限 vocab 內的詞）的總次數。
+    加權後的 z 是排序用的分數，不是嚴格的 z 統計量。
+    """
+    counts_title: np.ndarray = None   # (Y, V) int32
+    counts_abs: np.ndarray = None     # (Y, V) int32
+    totals_title: np.ndarray = None   # (Y,) int64
+    totals_abs: np.ndarray = None     # (Y,) int64
+    weight: float = ABSTRACT_WEIGHT
+
+    def title_view(self) -> TermTable:
+        """只用標題的詞頻表（與 build_table 的結果相同）。"""
+        bg_total = float(self.totals_title.sum()) or 1.0
+        return TermTable(years=self.years, papers=self.papers, vocab=self.vocab, counts=self.counts_title,
+                         totals=self.totals_title,
+                         prior=ALPHA0 * self.counts_title.sum(axis=0).astype(np.float64) / bg_total)
+
+
+def _field_table(years, papers, vocab, counts_title, counts_abs, totals_title, totals_abs,
+                 weight: float, alpha0: float = ALPHA0) -> FieldTable:
+    counts = counts_title.astype(np.float64) + weight * counts_abs.astype(np.float64)
+    totals = totals_title.astype(np.float64) + weight * totals_abs.astype(np.float64)
+    bg_total = float(totals.sum()) or 1.0
+    return FieldTable(years=years, papers=papers, vocab=list(vocab), counts=counts, totals=totals,
+                      prior=alpha0 * counts.sum(axis=0) / bg_total,
+                      counts_title=counts_title, counts_abs=counts_abs, totals_title=totals_title,
+                      totals_abs=totals_abs, weight=float(weight))
+
+
+def _abs_ids(docs: list[tuple[str, str]], vindex: Mapping[str, int]) -> np.ndarray:
+    """一批 (標題, 摘要) → 只出現在摘要、且在 vocab 內的詞的 index（每篇每詞一次）。"""
+    ids: list[int] = []
+    for title, abstract in docs:
+        for term in text_terms(title, abstract)[1]:
+            i = vindex.get(term)
+            if i is not None:
+                ids.append(i)
+    return np.asarray(ids, dtype=np.int64)
+
+
+def _abs_chunk(job: tuple[list[str], list[tuple[str, str]]]) -> np.ndarray:
+    """worker 用（Windows spawn：必須是模組層級函式）。"""
+    vocab, docs = job
+    return _abs_ids(docs, {w: i for i, w in enumerate(vocab)})
+
+
+def build_field_table(docs_by_year: Mapping[int, list[tuple[str, str]]], weight: float = ABSTRACT_WEIGHT,
+                      pool=None, chunk: int = 2000) -> FieldTable:
+    """{年份: [(標題, 摘要)]} → FieldTable。pool（multiprocessing.Pool）有給時摘要斷詞分批平行處理；
+    結果與單行程相同。"""
+    base = build_table({y: [t for t, _ in docs] for y, docs in docs_by_year.items()})
+    V = len(base.vocab)
+    years = [int(y) for y in base.years]
+    jobs = [(yi, docs_by_year[y][i:i + chunk]) for yi, y in enumerate(years)
+            for i in range(0, len(docs_by_year[y]), chunk)]
+    if pool is not None:
+        parts = pool.map(_abs_chunk, [(base.vocab, d) for _, d in jobs])
+    else:
+        vindex = {w: i for i, w in enumerate(base.vocab)}
+        parts = [_abs_ids(d, vindex) for _, d in jobs]
+    counts_abs = np.zeros((len(years), V), dtype=np.int64)
+    for (yi, _), ids in zip(jobs, parts):
+        counts_abs[yi] += np.bincount(ids, minlength=V)
+    return _field_table(base.years, base.papers, base.vocab, base.counts, counts_abs.astype(np.int32),
+                        base.totals, counts_abs.sum(axis=1).astype(np.int64), weight)
+
+
+def save_field_table(path: Path, table: FieldTable, signature: str) -> None:
+    """原子寫入 .npz（不用 pickle）。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.stem + f".{os.getpid()}.{threading.get_ident()}.tmp.npz")
+    np.savez_compressed(tmp, signature=np.asarray(signature), years=table.years, papers=table.papers,
+                        vocab=np.asarray(table.vocab, dtype=str), counts_title=table.counts_title,
+                        counts_abs=table.counts_abs, totals_title=table.totals_title,
+                        totals_abs=table.totals_abs, weight=np.asarray(table.weight))
+    os.replace(tmp, path)
+
+
+def load_field_table(path: Path, signature: str | None = None) -> FieldTable | None:
+    """讀 .npz；檔案不在、壞掉或簽章不符時回 None。"""
+    try:
+        with np.load(Path(path), allow_pickle=False) as z:
+            if signature is not None and str(z["signature"]) != signature:
+                return None
+            return _field_table(z["years"], z["papers"], z["vocab"].tolist(), z["counts_title"], z["counts_abs"],
+                                z["totals_title"], z["totals_abs"], float(z["weight"]))
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+class AbstractTableMissing(RuntimeError):
+    """類別太大、又沒有預先建好的標題＋摘要詞表（scripts/build_abstract_terms.py）。"""
+
+
 def _contrast(table: TermTable, sel1: np.ndarray, sel2: np.ndarray, min_count: int = MIN_COUNT,
               alpha0: float = ALPHA0) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
     """(合格的詞, z, 第一組篇數, 第二組篇數)；合格 = 兩組合計 ≥ min_count 次。"""
@@ -330,36 +465,89 @@ def _key_lock(key: tuple) -> threading.Lock:
         return _key_locks.setdefault(key, threading.Lock())
 
 
-def _params() -> dict:
+def _check_text(text: str) -> str:
+    if text not in TEXT_MODES:
+        raise ValueError(f"text must be one of {TEXT_MODES}")
+    return text
+
+
+def _params(text: str = "title") -> dict:
+    """詞參數。標題模式的內容不可改（快取簽章與 /llm/shift 的離線快取都靠它）。"""
     words = " ".join(sorted(STOPWORDS)) + "|" + " ".join(sorted(GENERIC_UNIGRAMS))
-    return {"v": TERMS_VERSION, "alpha0": ALPHA0, "min_count": MIN_COUNT, "z_min": Z_MIN,
-            "merge_share": MERGE_SHARE, "year_k": YEAR_K, "era_label_k": ERA_LABEL_K, "era_vs_k": ERA_VS_K,
-            "max_bounds": MAX_BOUNDS, "min_era_years": MIN_ERA_YEARS,
-            "stop": hashlib.sha1(words.encode()).hexdigest()[:12]}
+    out = {"v": TERMS_VERSION, "alpha0": ALPHA0, "min_count": MIN_COUNT, "z_min": Z_MIN,
+           "merge_share": MERGE_SHARE, "year_k": YEAR_K, "era_label_k": ERA_LABEL_K, "era_vs_k": ERA_VS_K,
+           "max_bounds": MAX_BOUNDS, "min_era_years": MIN_ERA_YEARS,
+           "stop": hashlib.sha1(words.encode()).hexdigest()[:12]}
+    if _check_text(text) == "title_abstract":
+        out.update(text=text, av=ABSTRACT_TERMS_VERSION, aw=ABSTRACT_WEIGHT,
+                   astop=hashlib.sha1(" ".join(sorted(ABSTRACT_STOPWORDS)).encode()).hexdigest()[:12])
+    return out
 
 
-def data_signature(store, by_year: Mapping[int, np.ndarray]) -> str:
+def data_signature(store, by_year: Mapping[int, np.ndarray], text: str = "title") -> str:
     """資料與詞參數的簽章：rows、年份分組、停用詞或參數任何改變都會讓快取失效。"""
     h = hashlib.sha1()
-    h.update(json.dumps({"n": int(store.n), **_params()}, sort_keys=True).encode())
+    h.update(json.dumps({"n": int(store.n), **_params(text)}, sort_keys=True).encode())
     for y in sorted(by_year):
         h.update(str(y).encode())
         h.update(np.ascontiguousarray(by_year[y], dtype=np.int64).tobytes())
     return h.hexdigest()
 
 
+def _safe_name(entity_type: str, entity_id: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", entity_id)[:80]
+    h = hashlib.sha1(entity_id.encode("utf-8")).hexdigest()[:8]
+    return f"{entity_type}_{safe}_{h}"
+
+
+def field_table_file(cache_dir, entity_type: str, entity_id: str) -> Path:
+    """標題＋摘要詞頻表的檔案（scripts/build_abstract_terms.py 寫、服務讀）。"""
+    return Path(cache_dir) / f"termtable_ta_{_safe_name(entity_type, entity_id)}.npz"
+
+
+def read_docs(store, by_year: Mapping[int, np.ndarray]) -> dict[int, list[tuple[str, str]]]:
+    """{年份: [(標題, 摘要)]}，每年內的順序同 by_year；實際讀檔依 row 全域遞增，讀檔較連續。"""
+    allrows = sorted(int(r) for rows in by_year.values() for r in rows)
+    text: dict[int, tuple[str, str]] = {}
+    for r in allrows:
+        p = store.payload(r)
+        text[r] = (p.get("title") or "", p.get("abstract") or "")
+    return {int(y): [text[int(r)] for r in rows] for y, rows in by_year.items()}
+
+
 def entity_table(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.ndarray],
-                 sig: str | None = None) -> TermTable:
-    """實體的詞頻表（行程內 LRU 快取；第一次要讀所有標題）。"""
-    sig = sig or data_signature(store, by_year)
-    key = ("table", entity_type, entity_id, sig)
+                 sig: str | None = None, text: str = "title", cache_dir=None) -> TermTable:
+    """實體的詞頻表（行程內 LRU 快取；第一次要讀所有標題）。
+
+    text = "title_abstract"：LRU → cache_dir 下的 .npz → 篇數 ≤ ABSTRACT_LIVE_MAX 時現算並存檔 →
+    否則 AbstractTableMissing。
+    """
+    sig = sig or data_signature(store, by_year, text)
+    key = ("table", text, entity_type, entity_id, sig)
     with _key_lock(key):
         with _guard:
             if key in _table_cache:
                 _table_cache.move_to_end(key)
                 return _table_cache[key]
-        titles = {int(y): [store.payload(int(r)).get("title") or "" for r in rows] for y, rows in by_year.items()}
-        table = build_table(titles)
+        if _check_text(text) == "title":
+            titles = {int(y): [store.payload(int(r)).get("title") or "" for r in rows]
+                      for y, rows in by_year.items()}
+            table = build_table(titles)
+        else:
+            path = field_table_file(cache_dir, entity_type, entity_id) if cache_dir is not None else None
+            table = load_field_table(path, sig) if path is not None else None
+            if table is None:
+                n = sum(len(r) for r in by_year.values())
+                if n > ABSTRACT_LIVE_MAX:
+                    raise AbstractTableMissing(
+                        f"{entity_id}: {n} papers; run python -m app.backend.scripts.build_abstract_terms "
+                        f"--categories {entity_id}")
+                table = build_field_table(read_docs(store, by_year))
+                if path is not None:
+                    try:
+                        save_field_table(path, table, sig)
+                    except OSError:
+                        pass
         with _guard:
             _table_cache[key] = table
             while len(_table_cache) > TABLE_CACHE_MAX:
@@ -367,10 +555,9 @@ def entity_table(store, entity_type: str, entity_id: str, by_year: Mapping[int, 
         return table
 
 
-def _cache_file(cache_dir: Path, entity_type: str, entity_id: str) -> Path:
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", entity_id)[:80]
-    h = hashlib.sha1(entity_id.encode("utf-8")).hexdigest()[:8]
-    return Path(cache_dir) / f"terms_{entity_type}_{safe}_{h}.json"
+def _cache_file(cache_dir: Path, entity_type: str, entity_id: str, text: str = "title") -> Path:
+    prefix = "terms_" if text == "title" else "terms_ta_"
+    return Path(cache_dir) / f"{prefix}{_safe_name(entity_type, entity_id)}.json"
 
 
 def _write_cache(path: Path, obj: dict) -> None:
@@ -384,22 +571,33 @@ def _write_cache(path: Path, obj: dict) -> None:
         pass
 
 
-def timeline_terms(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.ndarray],
-                   years: list[dict], cache_dir, use_cache: bool = True) -> dict:
-    """時間軸用的轉變詞與時期：{"years": {"2019": {"down","up"}}, "eras": [...]}。
+def _new_terms(got: Mapping, base: Mapping) -> list[str]:
+    """got 的 down/up 裡不在 base 同一邊的詞（「加入摘要後才出現」）。"""
+    out: list[str] = []
+    for side in ("down", "up"):
+        for w in got.get(side) or []:
+            if w not in (base.get(side) or []) and w not in out:
+                out.append(w)
+    return out
 
-    years 是 timeline 的逐年結果（已含 shift.level）；只算有 shift 的年份（與 prev_year 比）。
-    """
-    pairs = [(y["shift"]["prev_year"], y["year"]) for y in years if y.get("shift")]
-    bounds = era_bounds(years)
-    dsig = data_signature(store, by_year)
+
+def _era_new_terms(era: Mapping, base: Mapping) -> list[str]:
+    out = [w for w in era.get("label") or [] if w not in (base.get("label") or [])]
+    if era.get("vs_prev"):
+        out += [w for w in _new_terms(era["vs_prev"], base.get("vs_prev") or {}) if w not in out]
+    return out
+
+
+def _timeline_terms_one(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.ndarray],
+                        pairs: list, bounds: list[int], cache_dir, use_cache: bool, text: str) -> dict:
+    dsig = data_signature(store, by_year, text)
     h = hashlib.sha1(json.dumps({"data": dsig, "pairs": pairs, "bounds": bounds}).encode()).hexdigest()
-    key = (str(cache_dir), entity_type, entity_id, h)
+    key = (str(cache_dir), text, entity_type, entity_id, h)
     with _key_lock(key):
         if use_cache:
             if key in _result_cache:
                 return copy.deepcopy(_result_cache[key])
-            path = _cache_file(cache_dir, entity_type, entity_id)
+            path = _cache_file(cache_dir, entity_type, entity_id, text)
             try:
                 cached = json.loads(path.read_text(encoding="utf-8"))
                 if cached.get("signature") == h:
@@ -408,7 +606,7 @@ def timeline_terms(store, entity_type: str, entity_id: str, by_year: Mapping[int
                     return copy.deepcopy(res)
             except (OSError, ValueError, KeyError):
                 pass
-        table = entity_table(store, entity_type, entity_id, by_year, dsig)
+        table = entity_table(store, entity_type, entity_id, by_year, dsig, text=text, cache_dir=cache_dir)
         yi = {int(y): i for i, y in enumerate(table.years)}
         out_years = {}
         for prev, y in pairs:
@@ -418,16 +616,49 @@ def timeline_terms(store, entity_type: str, entity_id: str, by_year: Mapping[int
             out_years[str(y)] = shift_terms(table, s1, s2, YEAR_K)
         res = {"years": out_years, "eras": eras(table, bounds)}
         if use_cache:
-            _write_cache(_cache_file(cache_dir, entity_type, entity_id),
+            _write_cache(_cache_file(cache_dir, entity_type, entity_id, text),
                          {"signature": h, "entity_type": entity_type, "entity_id": entity_id,
-                          "params": _params(), "years": out_years, "eras": res["eras"]})
+                          "params": _params(text), "years": out_years, "eras": res["eras"]})
             _result_cache[key] = res
         return copy.deepcopy(res)
 
 
+def timeline_terms(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.ndarray],
+                   years: list[dict], cache_dir, use_cache: bool = True, text: str = "title") -> dict:
+    """時間軸用的轉變詞與時期：{"years": {"2019": {"down","up"}}, "eras": [...], "text", "abstract_status"}。
+
+    years 是 timeline 的逐年結果（已含 shift.level）；只算有 shift 的年份（與 prev_year 比）。
+    text = "title_abstract"：每年另有 terms_title（標題模式的結果，給 /llm/shift 用、讓快取鍵不變）與
+    abstract_terms（加入摘要後才出現的詞），時期也有 abstract_terms。詞表不存在又太大時退回標題模式，
+    text = "title"、abstract_status = "missing"。
+    """
+    _check_text(text)
+    pairs = [(y["shift"]["prev_year"], y["year"]) for y in years if y.get("shift")]
+    bounds = era_bounds(years)
+    base = _timeline_terms_one(store, entity_type, entity_id, by_year, pairs, bounds, cache_dir, use_cache, "title")
+    if text == "title":
+        return {**base, "text": "title", "abstract_status": None}
+    try:
+        ta = _timeline_terms_one(store, entity_type, entity_id, by_year, pairs, bounds, cache_dir, use_cache, text)
+    except AbstractTableMissing:
+        return {**base, "text": "title", "abstract_status": "missing"}
+    for y, t in ta["years"].items():
+        b = base["years"].get(y) or {"down": [], "up": []}
+        t["terms_title"] = b
+        t["abstract_terms"] = _new_terms(t, b)
+    for e, b in zip(ta["eras"], base["eras"]):
+        e["abstract_terms"] = _era_new_terms(e, b)
+    return {**ta, "text": text, "abstract_status": "ready"}
+
+
 def compare(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.ndarray],
-            a_from: int, a_to: int, b_from: int, b_to: int, k: int = COMPARE_K) -> dict:
-    """兩段時間的轉變詞：a（較早）→ b（較晚）。參數不合法或某段少於 COMPARE_MIN_PAPERS 篇 → ValueError。"""
+            a_from: int, a_to: int, b_from: int, b_to: int, k: int = COMPARE_K,
+            text: str = "title", cache_dir=None) -> dict:
+    """兩段時間的轉變詞：a（較早）→ b（較晚）。參數不合法或某段少於 COMPARE_MIN_PAPERS 篇 → ValueError。
+
+    text = "title_abstract" 另回 terms_title 與 abstract_terms；詞表不存在又太大 → AbstractTableMissing。
+    """
+    _check_text(text)
     a_from, a_to, b_from, b_to = int(a_from), int(a_to), int(b_from), int(b_to)
     if a_from > a_to or b_from > b_to:
         raise ValueError("each range needs from <= to")
@@ -439,8 +670,13 @@ def compare(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.nd
         raise ValueError(f"each range needs at least {COMPARE_MIN_PAPERS} papers (a={na}, b={nb})")
     table = entity_table(store, entity_type, entity_id, by_year)
     terms = shift_terms(table, table.year_mask(a_from, a_to), table.year_mask(b_from, b_to), k)
-    return {"a": {"from": a_from, "to": a_to, "count": na}, "b": {"from": b_from, "to": b_to, "count": nb},
-            "terms": terms}
+    out = {"a": {"from": a_from, "to": a_to, "count": na}, "b": {"from": b_from, "to": b_to, "count": nb},
+           "terms": terms}
+    if text == "title":
+        return out
+    ft = entity_table(store, entity_type, entity_id, by_year, text=text, cache_dir=cache_dir)
+    ta = shift_terms(ft, ft.year_mask(a_from, a_to), ft.year_mask(b_from, b_to), k)
+    return {**out, "terms": ta, "terms_title": terms, "abstract_terms": _new_terms(ta, terms), "text": text}
 
 
 def reset_cache() -> None:

@@ -17,6 +17,7 @@ import ImportanceBadge from '../components/ImportanceBadge.vue'
 import ShiftCard from '../components/ShiftCard.vue'
 import ShiftExplainer from '../components/ShiftExplainer.vue'
 import EraStrip from '../components/EraStrip.vue'
+import TermsText from '../components/TermsText.vue'
 
 use([CanvasRenderer, BarChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent, TitleComponent])
 const props = defineProps({ id: String })
@@ -36,6 +37,12 @@ const hot = ref(null)
 const chart = ref(null)
 const yearStrip = ref(null)
 const showEx = ref(false)
+// 用詞依據：標題（預設）或標題＋摘要；只影響轉變詞與時期 label，轉向程度仍依標題向量
+const textMode = computed(() => (route.query.text === 'title_abstract' ? 'title_abstract' : 'title'))
+const textPending = ref(false)
+const textNote = ref('')
+const MISSING_NOTE = '這個類別尚未建立摘要詞表，仍依標題計算。'
+const absOn = computed(() => data.value?.entity?.text === 'title_abstract')
 const GRID_L = 52, GRID_R = 16 // 圖表左右留白；時期條要用同樣的數字才會對齊
 
 const allYears = computed(() => data.value?.years ?? [])
@@ -113,7 +120,10 @@ const option = computed(() => {
         if (!s) return h + '<br/><span style="opacity:.7">無前一年可比較</span>'
         const lv = levelOf(s)
         // 每個詞不斷行（避免 pre-trained 在連字號處折開）
-        const t = termsText(s.terms).split(' ').map((w) => `<span style="white-space:nowrap">${esc(w)}</span>`).join(' ')
+        const abs = s.abstract_terms ?? []
+        const word = (w) => `<span style="white-space:nowrap${abs.includes(w) ? ';text-decoration:underline dotted' : ''}">${esc(w)}</span>`
+        const t = [['↓', s.terms?.down], ['↑', s.terms?.up]].filter(([, ws]) => ws?.length)
+          .map(([a, ws]) => `${a} ` + ws.slice(0, 3).map(word).join(' · ')).join(' → ')
         h += `<br/><b>${LEVEL[lv]}</b>${lv === 'major' ? ` <span style="color:${c.shift}">▲</span>` : ''}<span style="opacity:.7">（相對 ${s.prev_year} 年）</span>`
         if (termsText(s.terms)) h += `<br/>${t}`
         return h + `<br/><span style="opacity:.7">倍數 ${s.ratio.toFixed(2)}×・${fmtP(s.p)}</span>`
@@ -188,7 +198,9 @@ async function explain() {
   aiState.value = 'loading'
   const y = year.value
   try {
-    const r = await api.shift(props.id, y, (prevReps.value?.results ?? []).map((p) => p.row), reps.value.results.map((p) => p.row), cur.value?.shift?.terms ?? null)
+    // 一律送標題模式的詞，切換用詞依據不影響解讀的快取
+    const s = cur.value?.shift
+    const r = await api.shift(props.id, y, (prevReps.value?.results ?? []).map((p) => p.row), reps.value.results.map((p) => p.row), s?.terms_title ?? s?.terms ?? null)
     if (year.value !== y) return
     ai.value = r; aiState.value = 'done'
   } catch (e) { if (year.value === y) aiState.value = llmState(e) }
@@ -238,13 +250,13 @@ async function runCompare() {
   const a = [...cmp.value.a], b = [...cmp.value.b], seq = ++cmpSeq
   cmpState.value = 'loading'; cmpErr.value = ''
   try {
-    const r = await api.compare(props.id, a, b)
+    const r = await api.compare(props.id, a, b, absOn.value ? 'title_abstract' : 'title')
     if (seq !== cmpSeq) return
     cmpRes.value = r; cmpState.value = 'done'
   } catch (e) {
     if (seq !== cmpSeq) return
     cmpRes.value = null; cmpState.value = 'error'
-    cmpErr.value = e.status === 400 ? '每段至少 20 篇，且 A 須早於 B。' : e.status === 404 ? '找不到這個類別。' : '比較失敗。'
+    cmpErr.value = e.status === 400 ? '每段至少 20 篇，且 A 須早於 B。' : e.status === 404 ? '找不到這個類別。' : e.status === 409 ? MISSING_NOTE : '比較失敗。'
   }
 }
 function pickPair(p) { setCompare(p.a, p.b); runCompare() }
@@ -262,13 +274,35 @@ watch(() => yearNums.value.join(',') + '|' + shownEras.value.map((e) => `${e.fro
 async function load() {
   error.value = false
   try {
-    data.value = await api.timeline(props.id)
+    data.value = await api.timeline(props.id, textMode.value)
+    checkText()
     journey.category = props.id
     const qy = Number(route.query.year)
     const init = years.value.some((y) => y.year === qy) ? qy : top3.value[0]?.year ?? years.value.at(-1)?.year
     if (init) { if (qy !== init) router.replace({ query: { ...route.query, year: init } }); else loadYear(init) }
   } catch (e) { error.value = true }
 }
+// 詞表不存在（類別太大又沒有預先建好）時後端退回標題模式：把切換鈕切回「標題」並說明
+function checkText() {
+  const e = data.value?.entity
+  textNote.value = e?.abstract_status === 'missing' ? MISSING_NOTE : ''
+  if (e?.text_requested === 'title_abstract' && e.text !== 'title_abstract') setText('title')
+}
+function setText(m) {
+  const { text, ...rest } = route.query
+  if ((text === 'title_abstract' ? 'title_abstract' : 'title') === m) return
+  router.replace({ query: m === 'title' ? rest : { ...rest, text: m } })
+}
+// 切換用詞依據：只重抓時間軸（轉變詞），不重載代表論文；比較結果也依新模式重算
+watch(textMode, async (m) => {
+  if (!data.value || data.value.entity?.text === m) return
+  textPending.value = true
+  try {
+    data.value = await api.timeline(props.id, m)
+    checkText()
+    if (cmpState.value === 'done') runCompare()
+  } catch (e) { textNote.value = '切換失敗，請再試一次。' } finally { textPending.value = false }
+})
 watch(() => route.query.year, (v) => { const y = Number(v); if (data.value && y && y !== year.value && years.value.some((k) => k.year === y)) loadYear(y) })
 onMounted(load)
 </script>
@@ -312,6 +346,16 @@ onMounted(load)
             <span><i class="sw dash"></i>隨機基準（1×）</span>
             <button class="link-btn" type="button" data-testid="shift-explain" :aria-expanded="showEx" @click="showEx = !showEx">計算方式</button>
           </div>
+          <div class="row small text-mode" data-testid="text-mode">
+            <span class="mute">用詞依據</span>
+            <div class="seg sm" role="group" aria-label="用詞依據">
+              <button type="button" data-testid="text-title" :aria-pressed="textMode === 'title'" :disabled="textPending" @click="setText('title')">標題</button>
+              <button type="button" data-testid="text-abs" :aria-pressed="textMode === 'title_abstract'" :disabled="textPending" @click="setText('title_abstract')">標題＋摘要</button>
+            </div>
+            <span v-if="textPending" class="mute">計算中<span class="dots"></span></span>
+            <span v-else-if="textNote" class="mute" data-testid="text-note">{{ textNote }}</span>
+            <span v-else-if="absOn" class="mute"><span class="from-abs">虛線底線</span>：加入摘要後才出現的詞</span>
+          </div>
         </div>
         <div v-if="notable.length" class="row" data-testid="top-shifts">
           <span class="mute small">{{ levelOf(notable[0].shift) === 'major' ? '明顯轉向' : '有變化' }}：</span>
@@ -339,7 +383,7 @@ onMounted(load)
             <tbody><tr v-for="y in years" :key="y.year">
               <td>{{ y.year }}{{ y.incomplete ? '*' : '' }}</td><td>{{ num(y.count) }}</td><td>{{ yoyOf(y) != null ? fmtYoy(yoyOf(y)) : '—' }}</td>
               <td>{{ y.shift ? LEVEL[levelOf(y.shift)] : '—' }}</td><td>{{ y.shift ? y.shift.ratio.toFixed(2) + '×' : '—' }}</td>
-              <td>{{ y.shift ? fmtP(y.shift.p).replace('p ', '') : '—' }}</td><td class="tt">{{ termsText(y.shift?.terms) || '—' }}</td>
+              <td>{{ y.shift ? fmtP(y.shift.p).replace('p ', '') : '—' }}</td><td class="tt"><TermsText v-if="termsText(y.shift?.terms)" :terms="y.shift.terms" :abs="y.shift.abstract_terms" /><template v-else>—</template></td>
             </tr></tbody>
           </table>
         </details>
@@ -352,7 +396,7 @@ onMounted(load)
           <div style="min-width:0;flex:1">
             <h2>{{ shownYear }} 年代表論文</h2>
             <div v-if="cur?.shift" class="shift-line" data-testid="shift-line" :title="`倍數 ${cur.shift.ratio.toFixed(2)}×・${fmtP(cur.shift.p)}・相對 ${cur.shift.prev_year} 年`">
-              <b>{{ year }} {{ LEVEL[curLevel] }}</b><span v-if="curLevel === 'major'" class="tri"> ▲</span><template v-if="curTerms">：{{ curTerms }}</template>
+              <b>{{ year }} {{ LEVEL[curLevel] }}</b><span v-if="curLevel === 'major'" class="tri"> ▲</span><template v-if="curTerms">：<TermsText :terms="cur.shift.terms" :abs="cur.shift.abstract_terms" /></template>
             </div>
           </div>
           <div v-if="prevReps" class="seg" role="group" aria-label="切換年份">
@@ -410,7 +454,7 @@ onMounted(load)
       <div class="spread">
         <div>
           <h3>兩段時間比較</h3>
-          <div class="mute small">比較標題用詞：↓ A 較常見，↑ B 較常見。</div>
+          <div class="mute small">比較{{ absOn ? '標題與摘要' : '標題' }}用詞：↓ A 較常見，↑ B 較常見。</div>
         </div>
         <div v-if="eraPairs.length" class="row">
           <span class="mute small">時期：</span>
@@ -432,8 +476,8 @@ onMounted(load)
       <div v-else-if="cmpState === 'error'" class="mute small" style="margin-top:10px">{{ cmpErr }} <button class="btn quiet sm" type="button" @click="runCompare">重試</button></div>
       <div v-else-if="cmpRes" class="cmp-res" data-testid="compare-result">
         <div class="mute small num">A {{ spanText(cmpRes.a.from, cmpRes.a.to) }}・{{ num(cmpRes.a.count) }} 篇 → B {{ spanText(cmpRes.b.from, cmpRes.b.to) }}・{{ num(cmpRes.b.count) }} 篇</div>
-        <div class="cmp-line"><b class="dn" aria-label="A 較常見">↓</b><span v-for="t in cmpRes.terms?.down ?? []" :key="t" class="chip">{{ t }}</span><span v-if="!(cmpRes.terms?.down ?? []).length" class="mute small">無明顯用詞</span></div>
-        <div class="cmp-line"><b class="up" aria-label="B 較常見">↑</b><span v-for="t in cmpRes.terms?.up ?? []" :key="t" class="chip accent">{{ t }}</span><span v-if="!(cmpRes.terms?.up ?? []).length" class="mute small">無明顯用詞</span></div>
+        <div class="cmp-line"><b class="dn" aria-label="A 較常見">↓</b><span v-for="t in cmpRes.terms?.down ?? []" :key="t" class="chip" :class="{ 'from-abs': cmpRes.abstract_terms?.includes(t) }" :title="cmpRes.abstract_terms?.includes(t) ? '加入摘要後才出現' : undefined">{{ t }}</span><span v-if="!(cmpRes.terms?.down ?? []).length" class="mute small">無明顯用詞</span></div>
+        <div class="cmp-line"><b class="up" aria-label="B 較常見">↑</b><span v-for="t in cmpRes.terms?.up ?? []" :key="t" class="chip accent" :class="{ 'from-abs': cmpRes.abstract_terms?.includes(t) }" :title="cmpRes.abstract_terms?.includes(t) ? '加入摘要後才出現' : undefined">{{ t }}</span><span v-if="!(cmpRes.terms?.up ?? []).length" class="mute small">無明顯用詞</span></div>
       </div>
     </section>
   </div>
@@ -456,6 +500,8 @@ onMounted(load)
 .link-btn:hover { text-decoration:underline }
 .shift-line { margin-top:2px; font-size:14px; color:var(--ink-2) }
 .shift-line b { color:var(--ink) }
+.text-mode { gap:8px; margin-top:6px }
+.seg.sm button { padding:3px 10px; font-size:12.5px }
 .yearbar { display:flex; align-items:center; gap:8px; margin-top:4px }
 .years { display:flex; gap:4px; overflow-x:auto; flex:1; padding:3px; scrollbar-width:thin }
 .yr { flex:none; border:1px solid transparent; background:transparent; color:var(--ink-2); padding:4px 9px; border-radius:7px; font-size:13px; font-variant-numeric:tabular-nums }

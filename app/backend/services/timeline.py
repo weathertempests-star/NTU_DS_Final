@@ -262,13 +262,17 @@ def shift_level(shift: dict | None) -> str | None:
 
 def timeline(entity_type: str, entity_id: str, store=None, n_perm: int = N_PERM,
              min_n: int = MIN_PER_YEAR, seed: int = PERM_SEED, cache_dir=None,
-             use_cache: bool = True) -> dict:
+             use_cache: bool = True, text: str = "title") -> dict:
     """{"entity":{...},"years":[{"year","count","shift"|None,"incomplete"}],"eras":[...]}。
 
     shift = {"obs","null","ratio","p","prev_year","null_sd","level","terms"}；
     篇數 < min_n 的年份與第一個合格年份為 None。terms = {"down","up"}（各 0–3 個詞），
     eras = [{"from","to","count","label","vs_prev"}]（規則見 services/terms.py）。
     entity.source = "cache"（排列檢定來自磁碟或記憶體快取）或 "live"（本次計算）。
+    text = "title_abstract"：轉變詞與時期 label 改用標題＋摘要（services/terms.py），shift 另有 terms_title
+    （標題模式的詞）與 abstract_terms（加入摘要後才出現的詞）；轉向強度、程度與時期分界仍來自標題向量。
+    entity.text = 實際採用的模式、entity.text_requested = 要求的模式、entity.abstract_status =
+    None（標題模式）／"ready"／"missing"（類別太大又沒有預先建好的詞表，退回標題模式）。
     """
     store = _get_store(store)
     rows, _ = entity_rows(store, entity_type, entity_id)
@@ -305,20 +309,26 @@ def timeline(entity_type: str, entity_id: str, store=None, n_perm: int = N_PERM,
     for y in years:
         if y["shift"] is not None:
             y["shift"]["level"] = shift_level(y["shift"])
-    extra = terms_svc.timeline_terms(store, entity_type, entity_id, by_year, years, cdir, use_cache=use_cache)
+    extra = terms_svc.timeline_terms(store, entity_type, entity_id, by_year, years, cdir, use_cache=use_cache,
+                                     text=text)
     for y in years:
         if y["shift"] is not None:
-            y["shift"]["terms"] = extra["years"].get(str(y["year"])) or {"down": [], "up": []}
+            t = extra["years"].get(str(y["year"])) or {"down": [], "up": []}
+            y["shift"]["terms"] = {"down": t.get("down", []), "up": t.get("up", [])}
+            if "terms_title" in t:
+                y["shift"]["terms_title"] = t["terms_title"]
+                y["shift"]["abstract_terms"] = t["abstract_terms"]
 
     entity = {"type": entity_type, "id": entity_id, "label": entity_id, "count": int(len(rows)),
               "dated": int(sum(len(r) for r in by_year.values())),
               "n_perm": n_perm, "min_papers": min_n, "source": source,
+              "text": extra["text"], "text_requested": text, "abstract_status": extra["abstract_status"],
               "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
     return {"entity": entity, "years": years, "eras": extra["eras"]}
 
 
 def compare(entity_type: str, entity_id: str, a_from: int, a_to: int, b_from: int, b_to: int,
-            store=None) -> dict:
+            store=None, text: str = "title", cache_dir=None) -> dict:
     """兩段時間的轉變詞（/timeline/compare）：{"a":{from,to,count},"b":{...},"terms":{"down","up"}}。
 
     a_to 必須早於 b_from、每段至少 terms.COMPARE_MIN_PAPERS 篇，否則 ValueError（400）；未知類別 EntityNotFound（404）。
@@ -329,7 +339,8 @@ def compare(entity_type: str, entity_id: str, a_from: int, a_to: int, b_from: in
     store = _get_store(store)
     rows, _ = entity_rows(store, entity_type, entity_id)
     by_year = _rows_by_year(store, rows)
-    return terms_svc.compare(store, entity_type, entity_id, by_year, a_from, a_to, b_from, b_to)
+    return terms_svc.compare(store, entity_type, entity_id, by_year, a_from, a_to, b_from, b_to,
+                             text=text, cache_dir=_cache_dir(store, cache_dir))
 
 
 def _write_cache(path: Path, obj: dict) -> None:

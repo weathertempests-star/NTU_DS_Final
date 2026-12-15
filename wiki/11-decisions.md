@@ -37,6 +37,7 @@
 | 2026-12-11 | 依需求即時補抓（`/openalex/enrich`）每秒 4 次、逾時 12 秒；`DEMO_OFFLINE=1` 時不連網 | 爬蟲已用每秒 25 次；合計低於 key 的每秒 30 次上限 |
 | 2026-12-14 | 首頁與 `/search` 加文字搜尋：模糊標題比對（拼錯容錯、前綴補全、BM25）＋ filter 下的向量搜尋，以 RRF 融合 | 原本只能用類別代碼的子字串找入口，打錯一個字就找不到；`/llm/parse-query` 解析出的 `query_text` 也被丟掉 |
 | 2026-12-14 | 查詢向量預設用「錨點質心」（前 20 篇標題命中的向量加權平均），裝了 sentence-transformers 才直接編碼 | 不增加必要套件；錨點與資料同一個向量空間 |
+| 2026-12-15 | 轉變詞可選「標題＋摘要」：詞彙以標題為錨，只在摘要出現的詞權重 0.5，摘要另有停用詞；預設維持標題，切換鈕在時間軸圖卡 | 不錨定時摘要套話（achieves、baselines）大量進榜，權重 1.0 時 accuracy、experiments 仍會出現。預設不變，因為 `/llm/shift` 的離線快取鍵含 terms。摘要向量（需 torch、GPU 時間、額外 1.6–3.2 GB）留到之後 |
 | 2026-12-14 | app 的 filtered ANN 用 PCA 96 維壓縮掃描（`engine/router.py`），不用 Part C 的 PQ fast-scan；既有端點預設仍是 exact | Windows 的 faiss wheel 沒有 AVX2，fast-scan 比 exact 慢；PCA 版 recall@10 ≥ 0.996、寬 filter 快 1.7–3.3 倍。縱向與代表作維持 recall = 1 |
 
 ## 尚待決定

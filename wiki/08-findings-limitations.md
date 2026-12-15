@@ -24,7 +24,7 @@
 | # | 限制 | 證據 | 對策 |
 |---|---|---|---|
 | L1 | 原始 drift 會被樣本數影響 | cs.CL 的 drift：2005 年 0.12、2021 年 0.0015 | 改用排列檢定的轉向強度 |
-| L2 | 向量只來自標題，會抓到字面意思 | 以 *Attention Is All You Need* 為種子，2017 年最相似的是 *A Random Attention Model*（econ.EM，0.648） | 縱向查詢提供「同類別」範圍；介面提示 |
+| L2 | 向量只來自標題，會抓到字面意思 | 以 *Attention Is All You Need* 為種子，2017 年最相似的是 *A Random Attention Model*（econ.EM，0.648） | 縱向查詢提供「同類別」範圍；介面提示。轉變詞可切到「標題＋摘要」（F18），但向量（轉向強度、代表論文、縱向查詢）仍只有標題 |
 | L3 | 同名標題 | 2022 年另一篇也叫 *Generative Adversarial Networks*（cs.CV），相似度 1.0 | 縱向查詢去除與種子同標題的論文 |
 | L4 | 同名作者 | 姓 Bengio 至少 3 位：Yoshua 448 篇、Samy 59 篇（另 4 篇寫成 S.）、Emmanuel 14 篇 | 原規劃以 OpenAlex 候選作者讓使用者選；未實作（見 L16） |
 | L5 | `update_date_ts` 不是發表日 | 年份分布在 2007、2009、2015 年有異常高峰 | D 使用 v1 投稿日 |
@@ -35,7 +35,7 @@
 | L10 | 有重複 id | 還原後有 4 筆 id 重複 | 縱向查詢去重時一併處理 |
 | L11 | 轉向倍數不能跨年比大小 | 見發現 7 | 介面只顯示三級用詞，說明卡寫明限制；12/28 報告的限制段落見 [評估報告](../reports/2026-12-11-shift-metric-evaluation.md) §5 |
 | L12 | 高倍數不一定是主題轉向 | stat.ML 2021 年 23.98×（全表最大）：2018–2020 年 89–95% 的 stat.ML 論文同時掛 cs.LG，2021 年篇數 −59%，屬於 arXiv 交叉列出的組成改變；它仍成為 stat.ML 的時期分界（2021–22 causal · offline） | 報告限制；換指標也解決不了（B 同樣排第 1）。首頁 stat.ML 建議卡片改為直接帶到 2017 年（↑ deep · neural · adversarial），不落在 2021 |
-| L13 | 轉變詞有雜訊、會漏詞 | 雙字詞會截斷三字詞（recurrent neural、large language）；含數字的詞一律濾掉，所以 covid-19、word2vec、gpt-3 不會出現；零星弱詞（rnns、question、code-mixed）；小年份常常沒有詞（cs.CL 1997–2011 大多 0 個） | 介面註明「統計訊號，可能有雜訊」；AI 轉變卡的 prompt 也註明 |
+| L13 | 轉變詞有雜訊、會漏詞 | 雙字詞會截斷三字詞（recurrent neural、large language）；含數字的詞一律濾掉，所以 covid-19、word2vec、gpt-3 不會出現；零星弱詞（rnns、question、code-mixed）；小年份常常沒有詞（cs.CL 1997–2011 大多 0 個） | 介面註明「統計訊號，可能有雜訊」；AI 轉變卡的 prompt 也註明。「標題＋摘要」模式（F18）補回部分漏詞：cs.CL 2015 ↑ 多 recurrent neural、attention，2019 ↑ 多 fine-tuning；詞彙仍以標題為錨，所以只在摘要出現的詞不會被選 |
 | L14 | 百分位保護讓部分論文暫時沒有百分位 | 群組（v1 年 × first_label）抓取覆蓋率 < 0.9 時不算百分位；cs.CL 有百分位的論文從 95.8% 降到 79.6%，因為交叉列出的論文所在群組還沒抓完 | 全量抓取完成後回升 |
 | L15 | demo 的 AI 快取會隨抓取進度失效 | 代表論文依百分位重排，群組覆蓋率跨過 0.9 後前 5 名可能改變，shift 請求的 rows 跟著變；WP-I 判斷 cs.CL 2020、2013 的轉變卡幾乎確定會失效 | 抓取完成後、12/15 前用 e2e-real 重建一次快取（見 [10](10-deliverables.md)） |
 

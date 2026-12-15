@@ -7,6 +7,7 @@
 - `app/data_cache/llm_cache.sqlite`、`openalex.sqlite`、`timeline/` 都在（這些不進 git）。
 - OpenAlex 爬蟲已停止（不要在簡報時寫入 `openalex.sqlite`，否則代表論文可能換掉，快取就對不上）。
 - 不要改停用詞、`TERMS_VERSION` 或 prompt 版本：快取鍵包含它們，改了離線就查不到。
+- 若要展示「用詞依據：標題＋摘要」，先跑 `python -m app.backend.scripts.build_abstract_terms`（demo 4 類＋前 6 大類）。預設仍是「標題」；切換不影響 AI 解讀的快取。
 - 筆電插電、關掉其他吃記憶體的程式（後端約 4 GB）。
 
 ## 1. 啟動後端（PowerShell 視窗 A，repo 根目錄）

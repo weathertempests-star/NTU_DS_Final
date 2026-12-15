@@ -24,6 +24,7 @@
 | 轉向程度 | Shift level | 依倍數與 p 值分三級：明顯轉向（≥ 3 且 p ≤ 0.01）、有變化（≥ 1.5 且 p ≤ 0.05）、平穩 |
 | 扣雜訊差距 | Excess drift（obs − null） | 實際漂移減掉排列檢定的平均；D1 的備選指標 B，只當補充 |
 | 轉變詞 | Shift terms | 相鄰兩年標題中，前一年（↓）與當年（↑）相對較常出現的詞；log-odds 加 informative Dirichlet prior |
+| 用詞依據 | Text mode | 轉變詞只看標題（預設），或「標題＋摘要」：以標題詞為詞彙，只在摘要出現的詞以 0.5 計入 |
 | 時期 | Era | 依明顯轉向的年份切出的區段（最多 4 段、每段 ≥ 2 年），各有 ≤ 2 個代表詞 |
 | 轉變卡 | Shift card | AI 說明的結構化呈現：headline、舊重心、新重心、延續，每點附引用編號 |
 | 引用資料覆蓋率 | OpenAlex coverage | 某類別已抓到 OpenAlex 資料（ok 或 not_found）的比例 |

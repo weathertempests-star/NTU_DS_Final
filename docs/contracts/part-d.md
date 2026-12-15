@@ -183,6 +183,16 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
   - 排列檢定的 `CACHE_VERSION` 沒有改。
   - cs.LG 第一次計算 4.9 秒。
 
+### C1 增補：用詞依據（2026-12-15，`text` 參數）
+
+- `GET /timeline` 與 `GET /timeline/compare` 多可選參數 `text=title|title_abstract`（預設 `title`；其他值 422）。不帶或 `title` 時回應與先前逐字相同（`entity` 另多 3 個欄位，見下）。
+- `text=title_abstract`：轉變詞與時期 label 改用標題＋摘要（詞彙以標題為錨，只出現在摘要的詞權重 0.5，摘要另濾停用詞）。轉向強度、`level`、時期分界不變。
+  - `years[].shift` 多 `terms_title: {"down","up"}`（標題模式的詞）與 `abstract_terms: [str]`（`terms` 裡不在 `terms_title` 同一邊的詞）。`eras[]` 多 `abstract_terms`。
+  - `/llm/shift` 應送 `terms_title`，快取鍵與標題模式相同。
+- `entity` 一律多 `text`（實際採用）、`text_requested`、`abstract_status`（標題模式 null；`ready`；`missing` = 類別 > 2 萬篇又沒有預先建好的詞表，退回標題模式，`text = "title"`）。
+- `/timeline/compare?text=title_abstract` 多 `terms_title`、`abstract_terms`、`text`；詞表缺少時回 **409** `abstract_terms_missing`。
+- 快取：`<cache>/timeline/termtable_ta_<type>_<id>_<hash>.npz`（詞頻表，`scripts/build_abstract_terms.py` 建立）與 `terms_ta_<type>_<id>_<hash>.json`（結果）。鍵含 `ABSTRACT_TERMS_VERSION`、權重與摘要停用詞雜湊；`TERMS_VERSION` 沒有改。
+
 ### C2 LLM（`llm/tasks.py`、`api/llm.py`）
 
 - **版本號：** `SHIFT_PROMPT_VERSION = "v2"`、`RW_PROMPT_VERSION = "v2"`；`RELATIONS_PROMPT_VERSION`、`PARSE_PROMPT_VERSION` 維持 `"v1"`，快取鍵與改版前逐字相同。（共用的 `PROMPT_VERSION` 已移除。）
@@ -224,5 +234,6 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
 - 新的 `data-testid`：`era-strip`、`shift-explain`、`shift-explainer`、`ai-headline`、`ai-before`、`ai-after`、`compare`、`compare-result`、`lineage`、`draft-groups`、`coverage-chip`。
   - 另有：`year-count`、`shift-line`、`compare-go`、`query-line`、`query-tech`、`query-filter`、`enrich-note`、`lineage-node`、`lineage-<relation>`。
   - `ai-summary`、`query-inspector` 保留。
+  - 12/15 用詞依據切換：`text-mode`、`text-title`、`text-abs`、`text-note`；加入摘要後才出現的詞有 class `from-abs`。
   - 12/13 移除資料來源註記後，`coverage-chip`、`enrich-note`、`rank-coverage` 已不存在（`/openalex/coverage` 端點保留，前端不再呼叫）。介面用詞見 `docs/ui-glossary.md`。
 - `vite.config.js` 的代理目標可用 `API_TARGET` 改；兩份 playwright 設定的 webServer 指令都加了 `--bypass-lock`。

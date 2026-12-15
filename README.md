@@ -174,6 +174,14 @@ python -m app.backend.scripts.build_title_index
 
 沒建也能跑，只是首頁會提示「尚未建立標題索引」、`/search` 頁會提示要先建索引。filtered ANN（`router` 引擎）的索引在後端啟動時於背景建立（全量單獨跑約 3 秒，與其他請求同時進行時可到 20 秒；建好前自動改用精確搜尋），不必另外執行。`python -m app.backend.warmup` 會一併觸發。
 
+（選用）時間軸的「用詞依據：標題＋摘要」要讀每篇摘要。2 萬篇以下的類別第一次切換時現算；更大的類別要先建詞表（demo 4 類＋論文最多的前 6 類，輸出 `app/data_cache/timeline/termtable_ta_*.npz`）：
+
+```bash
+python -m app.backend.scripts.build_abstract_terms                          # 或 --categories cs.CL hep-ph
+```
+
+沒建時切到「標題＋摘要」會提示「尚未建立摘要詞表」並維持標題。
+
 ### （選用）抓 OpenAlex 引用資料
 
 論文卡片上的「被引次數／重要程度」徽章需要先把 OpenAlex 資料抓進本機 SQLite（`app/data_cache/openalex.sqlite`）。免費、可中斷後續抓：
