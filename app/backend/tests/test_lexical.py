@@ -158,3 +158,16 @@ def test_missing_index_raises(tmp_path):
     (tmp_path / "title_meta.json").write_text(json.dumps({"version": lx.INDEX_VERSION, "n": 5}))
     with pytest.raises(lx.SearchIndexMissing):
         lx.TitleIndex(tmp_path, n_expected=6)
+
+
+def test_prior_breaks_ties(index):
+    """同分的標題依先驗排序；prior_w = 0 時與沒給先驗相同。"""
+    base = index.search("model", top=50)
+    tied = base.rows[base.scores == base.scores[0]]
+    assert len(tied) >= 2, "需要同分的標題"
+    prior = np.zeros(len(index.lens), dtype=np.float32)
+    prior[tied[-1]] = 1.0
+    out = index.search("model", top=50, prior=prior, prior_w=0.3)
+    assert out.rows[0] == tied[-1]
+    same = index.search("model", top=50, prior=prior, prior_w=0.0)
+    assert same.rows.tolist() == base.rows.tolist()

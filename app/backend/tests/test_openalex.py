@@ -316,6 +316,18 @@ def test_importance_ties_and_non_ok_rows(oa):
                                  "openalex_percentile": None, "source": "none"}
 
 
+def test_citation_counts_per_row(oa):
+    """快照另存每列被引數（搜尋的先驗用）：ok 列為被引數，not_found 與未抓的列為 -1。"""
+    assert oa.store.citation_counts() is None                     # 還沒有資料
+    big, _ = _group(oa, 40)
+    insert(oa, [(int(big[0]), "ok", "W0", 7, None, ()), (int(big[1]), "ok", "W1", 0, None, ()),
+                (int(big[2]), "not_found", None, None, None, ())])
+    oa.store.reset_cache()
+    c = oa.store.citation_counts()
+    assert c is not None and c.dtype == np.int32 and len(c) == len(oa.ids)
+    assert c[big[0]] == 7 and c[big[1]] == 0 and c[big[2]] == -1 and c[big[3]] == -1
+
+
 def test_importance_cache_refresh(oa):
     big, _ = _group(oa, 40)
     insert(oa, [(int(r), "ok", f"W{r}", i, None, ()) for i, r in enumerate(big[:20])])

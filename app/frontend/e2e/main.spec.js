@@ -132,7 +132,7 @@ test('文字搜尋：首頁論文建議 → 搜尋頁（拼錯更正、類別／
   await expect(page).toHaveURL(/\/search\?q=wrod/)
   await expect(page.getByTestId('search-corrections')).toContainText('word')
   await expect(page.getByTestId('search-result').first()).toBeVisible()
-  await expect(page.getByTestId('query-line')).toContainText('標題詞比對（容錯）與向量相似度')
+  await expect(page.getByTestId('query-line')).toContainText('標題詞比對（容錯）與向量相似度並參考被引數')
   // 類別與年份條件：結果都要符合
   await page.getByTestId('search-cat').fill('cs.CL')
   await expect(page).toHaveURL(/cat=cs\.CL/)
@@ -153,4 +153,18 @@ test('文字搜尋：首頁論文建議 → 搜尋頁（拼錯更正、類別／
   // 點結果 → 以該論文為種子的前後研究
   await page.getByTestId('search-result').first().locator('.paper-title').click()
   await expect(page).toHaveURL(/\/vertical\/\d+/)
+})
+
+test('文字搜尋：後端沒有 /search（舊版後端）或索引未建時，說明原因而不是空白', async ({ page }) => {
+  await page.route('**/api/search', (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"Not Found"}' }))
+  await page.goto('/')
+  await page.getByTestId('cat-input').fill('attention')
+  await expect(page.getByTestId('paper-error')).toContainText('重新啟動')
+  await page.goto('/search?q=attention')
+  await expect(page.getByText('請重新啟動 uvicorn')).toBeVisible()
+  await page.unroute('**/api/search')
+  await page.route('**/api/search', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"search_index_missing"}' }))
+  await page.goto('/')
+  await page.getByTestId('cat-input').fill('attention')
+  await expect(page.getByTestId('paper-error')).toContainText('build_title_index')
 })

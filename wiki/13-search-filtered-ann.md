@@ -91,6 +91,26 @@ Reciprocal Rank Fusion：`score = Σ 1 / (60 + rank)`，兩份清單（詞比對
 兩邊都出現的論文排前面；只出現在向量清單的論文（標題用詞不同但語意相近）也會進入結果。
 每筆結果附 `lexical_rank`、`vector_rank`、`similarity`，前端寫成「標題詞比對第 n 名・向量相似第 m 名」。
 
+### 2.5 被引數先驗與標題完全相符（12/15 加入）
+
+只打一個常見詞時（`attention`），有 5,024 篇標題含這個詞，BM25 只看詞與標題長度，上千篇同分；
+原本的前幾名是「Area Attention」「On the Regularity of Attention」這類短標題，Attention Is All You Need 不在前面。
+
+- 先驗：`prior = min(1, log(1 + 被引數) / log(1 + 10000))`，被引數來自 OpenAlex（`openalex/store.citation_counts()`，
+  與重要程度徽章共用同一份快照，不另外掃 SQLite）。
+- 詞比對分數 × (1 + 0.3·prior)：主要排開同分；融合分數 × (1 + 0.5·prior)。
+- 標題完全相符：查詢（套用拼字更正後）至少 3 個詞、且與某篇標題逐字相同（忽略大小寫與標點）時排第一，
+  否則「Not All Attention Is All You Need」會被更有名的 Attention Is All You Need 壓下去。結果附 `exact_title`。
+- 沒有 OpenAlex 資料時略過先驗（`query.citation_prior = false`），行為與原本相同。
+
+| 查詢 | 原本第一名 | 加入先驗後第一名 |
+|---|---|---|
+| attention／atention | On the Regularity of Attention（被引 18） | Attention Is All You Need（131,663） |
+| transformer | Transformer++（4） | A Survey of Transformers（2,260） |
+| diffusion model | Random Diffusion Model（7） | Denoising Diffusion Probabilistic Models（21,508） |
+| graph neural network | Network In Graph Neural Network（28） | A Comprehensive Survey on Graph Neural Networks（16,372） |
+| not all attention is all you need | Not All Attention Is All You Need | 同左（標題完全相符） |
+
 ## 3. 量測（全量 2,138,591 篇）
 
 `python -m app.backend.scripts.bench_router`：60 個隨機資料列當查詢，兩個引擎輪流跑同一個查詢，
@@ -114,7 +134,10 @@ recall = |router ∩ exact| / |exact|。延遲含 filter 計算，取中位數�
 - 絕對延遲受機器狀態影響大（同一設定不同次可差 2 倍），倍數穩定。
 - 縱向查詢、代表論文等既有端點的預設引擎仍是 `exact`（recall = 1，demo 結果不變）；需要時可在 request 帶 `"engine": "router"`。
 
-文字搜尋整體延遲（無 filter）：詞比對 5–50 ms、錨點質心 < 1 ms、filtered ANN 見上表；第一次搜尋另需載入標題索引（約 0.2 秒）。
+文字搜尋整體延遲（無 filter）：詞比對 5–50 ms、錨點質心 < 1 ms、filtered ANN 見上表；整體約 0.07–0.3 秒。
+
+冷啟動：後端啟動時在背景預熱（`main.py` 的 lifespan；`APP_PREWARM=0` 關閉）——載入資料、標題索引、
+OpenAlex 快照，並開始建 router 的壓縮向量。全量約 1 分鐘內完成；預熱完成前的第一個請求會等它（12/15 實測未預熱時第一次搜尋 58 秒）。
 
 ## 4. API 與前端
 
@@ -131,12 +154,15 @@ recall = |router ∩ exact| / |exact|。延遲含 filter 計算，取中位數�
 |---|---|
 | `tests/test_lexical.py` | CSR 與逐篇斷詞一致、trigram CSR、拼錯更正、罕見正確詞不被改、前綴補全、filter 限制、空查詢 |
 | `tests/test_engine_router.py` | 四種 filter 形狀 × k=10／50：結果符合 filter、與 exact 的 recall ≥ 0.99、分數等於精確分數、小 filter 走精確路線、建索引中退回精確 |
-| `tests/test_search.py` | 標題查回自己、類別與年份一定成立、更正、向量帶入詞比對沒有的論文、編碼器路線、422／503 |
-| `e2e/main.spec.js` | 首頁論文建議 → `/search`、更正提示、類別與年份條件、不存在的類別、點結果進縱向頁 |
+| `tests/test_search.py` | 標題查回自己、類別與年份一定成立、更正、向量帶入詞比對沒有的論文、編碼器路線、422／503、被引數先驗、標題完全相符 |
+| `tests/test_openalex.py` | `citation_counts()`：ok 列為被引數，not_found／未抓為 -1 |
+| `e2e/main.spec.js` | 首頁論文建議 → `/search`、更正提示、類別與年份條件、不存在的類別、點結果進縱向頁；後端回 404（舊版後端）／503（索引未建）時顯示原因 |
+| `e2e-real/real.spec.js` | 真實後端：`atention` 第一篇是 Attention Is All You Need、標題完全相符排第一、filter 一定成立 |
 
 ## 6. 限制
 
 - 詞比對只看標題（資料集沒有摘要向量，payload 有摘要但未索引）。
 - 錨點質心依賴詞比對有命中；整句都沒有命中又沒有編碼器時，只回空結果。
 - 中文查詢沒有翻譯：首頁的中文句子仍走 AI 解析（`/llm/parse-query`）。
+- 被引數先驗偏好舊而有名的論文；新論文被引數少，排序會靠後（可加類別／年份條件縮小範圍）。
 - PCA 壓縮掃描在 recall@100 有約 0.5–1% 的損失；需要 recall = 1 的地方請用 `exact`。

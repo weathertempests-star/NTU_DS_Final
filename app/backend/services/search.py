@@ -8,13 +8,20 @@
    前 ANCHOR_M 名的向量依分數加權平均（錨點質心）。錨點不受 filter 限制，因為它代表的是文字的語意，
    filter 只限制要找的論文。
 4. filtered ANN：`engine.search(vec, filter, VEC_TOP)`，預設引擎 "router"（engine/router.py）。
-5. RRF：score = Σ 1 / (RRF_K + rank)，兩份清單都出現的論文排在前面；同分依 row 小者在前。
+5. RRF：score = Σ 1 / (RRF_K + rank)，兩份清單都出現的論文排在前面。
+6. 被引數先驗（OpenAlex cited_by_count，與 importance 同一份快照）：
+   prior = min(1, log(1 + 被引數) / log(1 + PRIOR_CAP))。詞比對分數乘 (1 + LEX_PRIOR_W·prior)，
+   融合分數乘 (1 + PRIOR_W·prior)；同分依 row 小者在前。只打一個常見詞（attention）時，上千篇標題
+   在 BM25 下同分，先驗讓有名的論文（Attention Is All You Need）排上來。沒有 OpenAlex 資料時略過。
+7. 標題完全相符：查詢（套用拼字更正後）至少 EXACT_MIN_WORDS 個詞、且與某篇標題逐字相同（忽略大小寫
+   與標點）時，那篇排第一；避免被引數先驗把「Not All Attention Is All You Need」壓到更有名的論文後面。
 
 回傳：`{"query": QueryInfo + {"purpose": "search", "text", "mode", "terms", "corrections", ...},
 "results": [Paper + {"score", "similarity", "lexical", "lexical_rank", "vector_rank"}]}`。
 """
 from __future__ import annotations
 
+import re
 import time
 
 import numpy as np
@@ -28,6 +35,14 @@ ANCHOR_M = 20          # 錨點質心用幾篇
 RRF_K = 60
 MAX_TEXT = 200
 MAX_K = 100
+PRIOR_CAP = 10_000     # 被引數到這裡先驗就是 1（log 尺度）
+LEX_PRIOR_W = 0.3      # 詞比對分數的先驗權重：主要用來排開同分
+PRIOR_W = 0.5          # 融合分數的先驗權重
+EXACT_MIN_WORDS = 3    # 查詢至少幾個詞才做「標題完全相符排第一」（太短的查詢如 transformer 不做）
+EXACT_POOL = 50        # 在融合後前幾名與詞比對前幾名中找完全相符的標題
+
+_WORD = re.compile(r"[a-z0-9]+")
+_prior_cache: dict = {}
 
 
 def default_engine() -> str:
@@ -59,6 +74,32 @@ def anchor_vector(store, rows: np.ndarray, scores: np.ndarray) -> np.ndarray | N
     return (v / n).astype(np.float32) if n > 0 else None
 
 
+def citation_prior(store) -> np.ndarray | None:
+    """每列 0–1 的被引數先驗；沒有 OpenAlex 資料、或資料列數與 store 不符時回 None。"""
+    from app.backend.openalex import store as oa
+    c = oa.citation_counts()
+    if c is None or len(c) != store.n:
+        return None
+    if _prior_cache.get("src") is c:
+        return _prior_cache["prior"]
+    pr = np.minimum(np.log1p(np.maximum(c, 0)) / np.log1p(PRIOR_CAP), 1.0).astype(np.float32)
+    _prior_cache.update(src=c, prior=pr)
+    return pr
+
+
+def normalize_title(text: str) -> str:
+    """小寫、只留英數字詞，以單一空白連接；用來判斷標題是否完全相符。"""
+    return " ".join(_WORD.findall(str(text or "").lower()))
+
+
+def corrected_text(text: str, terms) -> str:
+    """把查詢中被更正的詞換成更正後的詞（其餘原樣）。"""
+    fix = {t.token: t.correction for t in terms if getattr(t, "correction", None)}
+    if not fix:
+        return text
+    return " ".join(fix.get(w, w) for w in normalize_title(text).split())
+
+
 def rrf(lists: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """Reciprocal Rank Fusion；回傳 (rows, scores)，分數降冪、同分 row 升冪。"""
     acc: dict[int, float] = {}
@@ -74,8 +115,12 @@ def rrf(lists: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
 
 
 def search(text: str, category: str | None = None, year_from: int | None = None, year_to: int | None = None,
-           k: int = 20, engine: str | None = None, store=None, index=None, encoder=None) -> dict:
-    """文字搜尋；參數不合法 raise ValueError，標題索引不存在 raise SearchIndexMissing。"""
+           k: int = 20, engine: str | None = None, store=None, index=None, encoder=None,
+           prior="auto") -> dict:
+    """文字搜尋；參數不合法 raise ValueError，標題索引不存在 raise SearchIndexMissing。
+
+    prior："auto" 用 OpenAlex 被引數（citation_prior）；也可直接給每列 0–1 的陣列，或 None 關閉。
+    """
     t0 = time.perf_counter()
     if store is None:
         from app.backend.data.store import get_store
@@ -101,9 +146,13 @@ def search(text: str, category: str | None = None, year_from: int | None = None,
     elig = eligible_rows(store, flt)
     eligible = store.n if elig is None else int(len(elig))
 
+    if isinstance(prior, str):
+        prior = citation_prior(store)
+    lex_kw = {"prior": prior, "prior_w": LEX_PRIOR_W} if prior is not None else {}
+
     # 1) 詞比對（filter 內）
     terms = index.analyze(text)
-    lex = index.search(text, elig, top=LEX_TOP, terms=terms)
+    lex = index.search(text, elig, top=LEX_TOP, terms=terms, **lex_kw)
 
     # 2) 查詢向量：編碼器，否則錨點質心（全資料的詞比對）
     if encoder is None:
@@ -113,7 +162,7 @@ def search(text: str, category: str | None = None, year_from: int | None = None,
     vec_src = "encoder"
     anchor_n = 0
     if vec is None:
-        glob = lex if elig is None else index.search(text, None, top=ANCHOR_M, terms=terms)
+        glob = lex if elig is None else index.search(text, None, top=ANCHOR_M, terms=terms, **lex_kw)
         anchor_n = min(ANCHOR_M, len(glob.rows))
         vec = anchor_vector(store, glob.rows[:ANCHOR_M], glob.scores[:ANCHOR_M])
         vec_src = "anchor"
@@ -130,6 +179,25 @@ def search(text: str, category: str | None = None, year_from: int | None = None,
     # 4) 融合
     lists = [lex.rows] + ([vres.rows] if vres is not None else [])
     rows, fused = rrf(lists)
+    if prior is not None and len(rows):
+        fused = fused * (1 + PRIOR_W * prior[rows])
+        o = np.lexsort((rows, -fused))
+        rows, fused = rows[o], fused[o]
+
+    # 5) 標題完全相符的排第一（只看融合前 EXACT_POOL 名與詞比對前 EXACT_POOL 名）
+    exact: set[int] = set()
+    want = {normalize_title(text), normalize_title(corrected_text(text, terms))}
+    if len(normalize_title(text).split()) >= EXACT_MIN_WORDS and len(rows):
+        pool = list(dict.fromkeys(rows[:EXACT_POOL].tolist() + lex.rows[:EXACT_POOL].tolist()))
+        exact = {r for r in pool if normalize_title(store.payload(r).get("title")) in want}
+        if exact:
+            ex = [r for r in pool if r in exact]
+            ex.sort(key=lambda r: (-(prior[r] if prior is not None else 0.0), r))
+            top_score = float(fused[0]) if len(fused) else 0.0
+            pos = {int(r): float(f) for r, f in zip(rows.tolist(), fused.tolist())}
+            rest = [r for r in rows.tolist() if r not in exact]
+            rows = np.asarray(ex + rest, dtype=np.int64)
+            fused = np.asarray([max(pos.get(r, 0.0), top_score) for r in ex] + [pos[r] for r in rest])
     rows, fused = rows[:k], fused[:k]
     mode = "hybrid" if vres is not None and len(lex.rows) else ("vector" if vres is not None else "lexical")
 
@@ -146,6 +214,7 @@ def search(text: str, category: str | None = None, year_from: int | None = None,
         p["lexical"] = round(lex_score[r], 4) if r in lex_score else None
         p["lexical_rank"] = lex_rank.get(r)
         p["vector_rank"] = vec_rank.get(r)
+        p["exact_title"] = r in exact
 
     if vec is None:
         vector_desc = f"text: {text} (no vector: no title matched)"
@@ -165,6 +234,7 @@ def search(text: str, category: str | None = None, year_from: int | None = None,
         "engine": vres.engine if vres is not None else engine_name,
         "ann_latency_ms": round(vres.latency_ms, 1) if vres is not None else None,
         "lexical_matched": lex.matched,
+        "citation_prior": prior is not None,
         "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
         "source": "live",
         "terms": [{"token": t.token, "prefix": t.prefix,

@@ -13,6 +13,12 @@ async function req(method, path, body) {
   return j
 }
 const qs = (o) => new URLSearchParams(o).toString()
+// 文字搜尋失敗時給使用者看的原因（404：後端是加入搜尋功能前啟動的舊行程；503：標題索引未建）
+export function searchErrorText(e) {
+  if (e?.status === 404) return '後端沒有論文搜尋 API（/api/search）：目前執行的後端可能是更新前啟動的舊版本，請重新啟動 uvicorn。'
+  if (e?.status === 503 && e?.detail === 'search_index_missing') return '尚未建立標題索引：請在後端執行 python -m app.backend.scripts.build_title_index（全量約 1 分鐘）。'
+  return '論文搜尋暫時失敗：' + (e?.detail || String(e))
+}
 export const api = {
   categories: (q = '') => req('GET', '/categories?' + qs({ q })),
   timeline: (id) => req('GET', '/timeline?' + qs({ entity_type: 'category', entity_id: id })),
