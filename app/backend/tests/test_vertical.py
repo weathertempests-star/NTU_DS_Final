@@ -373,6 +373,55 @@ def test_property_200_random_seeds(store, engine):
     assert violations == []
 
 
+# ---- joint（先套範圍、算一次分數再分前後）與 per_column（前後各查一次）一致 ----
+
+class _PerColumnExact:
+    """包一層 ExactEngine：不是 ExactEngine 的實例，所以 vertical 走 per_column 路線（舊做法）。"""
+
+    def __init__(self, inner):
+        self.inner, self.name = inner, inner.name
+
+    def search(self, q, flt, k):
+        return self.inner.search(q, flt, k)
+
+
+def _comparable(col) -> dict:
+    q = col["query"]
+    return {"rows": rows_of(col), "sims": [p["similarity"] for p in col["results"]],
+            "dropped": col["dropped"], "exhausted": col["exhausted"],
+            **{f: q[f] for f in ("filter", "eligible", "k", "requested_k", "rounds", "engine")}}
+
+
+def test_joint_matches_per_column(store, engine):
+    rng = np.random.default_rng(20261215)
+    seeds = rng.choice(store.n, size=40, replace=False).tolist()
+    seeds += [int(np.argmin(store.v1_ts)), int(np.argmax(store.v1_ts)), SEED]
+    old = _PerColumnExact(engine)
+    for i, seed in enumerate(seeds):
+        kw = {} if i % 2 == 0 else {"scope": "category"}
+        k = int(rng.integers(1, 30))
+        cand = int(rng.integers(1, 60))
+        a = svc.vertical(seed, store=store, engine=engine, k=k, candidates=cand, **kw)
+        b = svc.vertical(seed, store=store, engine=old, k=k, candidates=cand, **kw)
+        for d in ("before", "after"):
+            assert a[d]["query"]["path"] == "joint" and b[d]["query"]["path"] == "per_column"
+            assert _comparable(a[d]) == _comparable(b[d]), (seed, d, kw)
+
+
+def test_joint_refetch_does_not_rescan(store, engine):
+    """joint 補抓只取已排好的前段：回合數照舊計算，耗時只算一次共用內積。"""
+    base = svc.vertical(SEED, store=store, engine=engine, k=20, candidates=20)
+    top = rows_of(base["before"])[:12]
+    syn = SynthStore(store, arxiv={r: store.arxiv_id(top[0]) for r in top[1:]})
+    try:
+        out = svc.vertical(SEED, store=syn, engine=ExactEngine(syn), k=10, candidates=5)
+        q = out["before"]["query"]
+        assert q["path"] == "joint" and q["rounds"] == 3 and q["k"] == 40
+        assert q["shared_ms"] <= q["latency_ms"] <= out["total_ms"]
+    finally:
+        syn.close()
+
+
 # ---- API ----
 
 def test_api(store, engine, monkeypatch):

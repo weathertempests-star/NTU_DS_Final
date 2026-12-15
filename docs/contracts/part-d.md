@@ -143,6 +143,9 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
   - 回應頂層多 `scope`（`{scope, category}`）、`total_ms`。
   - `before`／`after` 各多 `dropped`（被去重排除的項目）、`exhausted`（候選是否已取盡）。
   - `query` 多 `requested_k`（使用者要的 k）、`rounds`（補抓輪數）；`query.k` 是實際抓取的候選數。
+  - `query.path`：`joint`（exact 引擎：先套範圍、對範圍內的列算一次分數，再依 v1_ts 分前後；補抓取已排好的前段，不重查）
+    或 `per_column`（其他引擎：前後各查一次）。`joint` 另有 `query.shared_ms`（兩欄共用的內積時間，
+    已含在兩欄各自的 `latency_ms` 中，所以兩欄相加會重複計算這一段）。結果與 `per_column` 完全相同。
 - `GET /api/timeline`：`shift` 多 `null_sd`、`prev_year`；`entity` 多 `count`、`dated`、`n_perm`、`min_papers`、`source`、`latency_ms`。
 - `GET /api/timeline/representatives`：多 `rank_by`、`year`、`year_count`；每筆結果多 `semantic_rank`（依相似度的原始名次）。
 - `importance`：`{cited_by_count, percentile, openalex_percentile, source}`。`percentile` 是自算值：同 v1 年份 × `first_label` 群組內 `cited_by_count` 的百分位（同分取中位名次），群組少於 30 篇時為 null。
