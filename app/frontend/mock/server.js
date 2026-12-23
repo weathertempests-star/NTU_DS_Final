@@ -18,6 +18,12 @@ const ids = (a) => a.map((r) => PAPERS[r])
 const qi = (vector, flt, el) => ({ vector, filter: flt, eligible: el, k: 10, engine: 'exact', latency_ms: 42.5, source: 'live' })
 const YEARS = [2018, 2019, 2020, 2021, 2022]
 
+// 作者（契約：/authors、/authors/{id}、/papers/{row}/authors）
+const AUTHORS = [
+  { id: 'A5086198262', name: 'Ada Author', count: 40, first_year: 2018, last_year: 2022, labels: ['cs.CL', 'cs.LG'] },
+  { id: 'A200', name: 'Adam Example', count: 6, first_year: 2019, last_year: 2020, labels: ['cs.CV'] },
+]
+
 export function handle(method, url, body) {
   const u = new URL(url, 'http://x')
   const p = u.pathname.replace(/^\/api/, '').replace(/^\//, '/')
@@ -28,9 +34,28 @@ export function handle(method, url, body) {
     const s = (q.get('q') || '').toLowerCase()
     return ok(all.filter((c) => c.label.toLowerCase().includes(s)))
   }
+  if (p === '/authors') {
+    const s = (q.get('q') || '').toLowerCase().split(/\s+/).filter(Boolean)
+    return ok(AUTHORS.filter((a) => s.length && s.every((w) => a.name.toLowerCase().split(' ').some((t) => t.startsWith(w)))).slice(0, Number(q.get('limit') || 8)))
+  }
+  if (p.startsWith('/authors/')) { const a = AUTHORS.find((x) => x.id === p.slice(9)); return a ? ok(a) : { status: 404, json: { detail: 'unknown author' } } }
+  if (/^\/papers\/\d+\/authors$/.test(p)) return ok([{ id: 'A5086198262', name: 'Ada Author', count: 40 }, { id: null, name: 'Bob Once', count: 1 }])
   if (p.startsWith('/papers/')) return PAPERS[p.slice(8)] ? ok(PAPERS[p.slice(8)]) : { status: 404, json: { detail: 'not_found' } }
   if (p === '/timeline') {
     const id = q.get('entity_id')
+    if (q.get('entity_type') === 'author') {
+      const a = AUTHORS.find((x) => x.id === id)
+      if (!a) return { status: 404, json: { detail: 'unknown author' } }
+      // 2020 年只有 3 篇（少於 5 篇）→ 沒有轉向程度，2021 年改和 2019 年比
+      const SH = [null, { ratio: 1.2, p: 0.2, prev_year: 2018, level: 'stable' }, null,
+        { ratio: 3.6, p: 0.002, prev_year: 2019, level: 'major', terms: { down: ['parsing'], up: ['language models'] } }, { ratio: 1.1, p: 0.4, prev_year: 2021, level: 'stable' }]
+      return ok({
+        entity: { type: 'author', id, label: a.name, count: a.count, dated: a.count, n_perm: 1000, min_papers: 5, compare_min_papers: 10, author: a, text: 'title', text_requested: 'title', abstract_status: null },
+        years: YEARS.map((y, i) => ({ year: y, count: [6, 9, 3, 12, 10][i], incomplete: y === 2022,
+          shift: SH[i] ? { obs: 0.2, null: 0.1, null_sd: 0.01, terms: { down: [], up: [] }, ...SH[i] } : null })),
+        eras: [{ from: 2018, to: 2022, count: a.count, label: [], vs_prev: null }],
+      })
+    }
     // 契約 C1：shift 多 level 與 terms；另有 eras（分界 = 非 incomplete 的 major 年份，這裡是 2020）
     const LV = (r, pv) => (r >= 3 && pv <= 0.01 ? 'major' : r >= 1.5 && pv <= 0.05 ? 'moderate' : 'stable')
     const TERMS = [null, { down: ['recurrent'], up: ['transformer', 'attention'] }, { down: ['recurrent neural', 'lstm'], up: ['pre-trained', 'language models', 'bert'] },
@@ -75,13 +100,13 @@ export function handle(method, url, body) {
     const noPct = q.get('entity_id') === 'cs.LG'
     const res = [400500, 400501, 400502, 400371].map((r, i) => ({ ...PAPERS[r], similarity: 0.82 - i * 0.05, semantic_rank: i + 1,
       ...(noPct ? { importance: { ...PAPERS[r].importance, percentile: null, group_coverage: 0.3 } } : {}) }))
-    return ok({ query: qi(`centroid ${q.get('entity_id')} ${y}`, { and: [{ labels: { match: { value: q.get('entity_id') } } }] }, 3100), results: res, importance_coverage: noPct ? 0 : 0.75 })
+    return ok({ query: qi(`centroid ${q.get('entity_id')} ${y}`, { and: [{ [q.get('entity_type') === 'author' ? 'authors' : 'labels']: { match: { value: q.get('entity_id') } } }] }, 3100), results: res, importance_coverage: noPct ? 0 : 0.75 })
   }
   if (p === '/vertical' && method === 'POST') {
     const seed = PAPERS[body.seed_row] || PAPERS[400371]
     const vr = (r, i, e) => ({ ...PAPERS[r], similarity: 0.78 - i * 0.06, evidence: e })
     // 與後端 build_filter 相同：時間條件在前；範圍為類別時再加 labels 條件
-    const cat = body.scope === 'category' ? [{ labels: { match: { value: body.scope_value || seed.labels[0] } } }] : []
+    const cat = body.scope === 'category' ? [{ labels: { match: { value: body.scope_value || seed.labels[0] } } }] : body.scope === 'author' ? [{ authors: { match: { value: body.scope_value } } }] : []
     const flt = { and: [{ v1_ts: { range: { lt: seed.v1_ts } } }, ...cat] }
     return ok({
       seed,

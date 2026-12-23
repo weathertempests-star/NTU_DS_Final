@@ -63,43 +63,60 @@ function why(p) {
   if (p.exact_title) out.unshift('標題完全相符')
   return out.join('・')
 }
+// 目前結果裡的類別與篇數，點一下就加成條件
+const facet = computed(() => {
+  const c = {}
+  for (const p of data.value?.results ?? []) for (const l of p.labels) c[l] = (c[l] ?? 0) + 1
+  return Object.entries(c).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8)
+})
+const RANGES = [['2020 年以後', 2020, null], ['2015–2019', 2015, 2019], ['2010–2014', 2010, 2014], ['2009 年以前', null, 2009]]
+const isRange = (r) => (from.value || null) === r[1] && (to.value || null) === r[2]
+function setRange(r) { const on = isRange(r); from.value = on ? null : r[1]; to.value = on ? null : r[2] }
 function clearFilters() { cat.value = ''; from.value = null; to.value = null }
 </script>
 <template>
-  <section class="stack" style="padding-top:28px">
-    <h1 style="font-size:30px;margin:0">搜尋論文</h1>
-    <p class="mute" style="margin:0">輸入標題裡的詞，拼錯或沒打完也可以；可再限定類別與年份。結果融合「標題詞比對」與「向量相似度」兩份清單，並參考被引數。</p>
-
-    <form class="sform card" @submit.prevent="run" role="search">
-      <input class="input big" type="text" v-model="text" data-testid="search-input" autofocus
-             placeholder="例如：atention is all you need、graph neural netw、dark mater halo"
-             aria-label="搜尋論文標題" @input="soon" />
-      <div class="filters">
-        <label>類別
-          <input class="input" list="cat-options" v-model.trim="cat" placeholder="不限" data-testid="search-cat" :class="{ bad: !catValid }" />
-          <datalist id="cat-options"><option v-for="c in cats" :key="c.label" :value="c.label">{{ nameOf(c.label) }}</option></datalist>
-        </label>
-        <label>從
-          <input class="input yr" type="number" :min="YEARS.min" :max="YEARS.max" v-model.number="from" placeholder="不限" data-testid="search-from" />
-        </label>
-        <label>到
-          <input class="input yr" type="number" :min="YEARS.min" :max="YEARS.max" v-model.number="to" placeholder="不限" data-testid="search-to" :class="{ bad: !yearsValid }" />
-        </label>
-        <button v-if="cat || from || to" class="btn quiet sm" type="button" @click="clearFilters">清除條件</button>
+  <div class="spage">
+    <form class="top" @submit.prevent="run" role="search">
+      <h1>搜尋論文</h1>
+      <div class="bar">
+        <input class="input" type="text" v-model="text" data-testid="search-input" autofocus spellcheck="false"
+               placeholder="標題裡的詞，拼錯或沒打完也可以，例如 atention is all you need" aria-label="搜尋論文標題" @input="soon" />
         <button class="btn" type="submit">搜尋</button>
       </div>
-      <div v-if="!catValid" class="mute small bad-text">沒有「{{ cat }}」這個類別。</div>
-      <div v-if="!yearsValid" class="mute small bad-text">起始年份要早於結束年份。</div>
     </form>
 
-    <div v-if="state === 'noindex'" class="card state" data-testid="search-noindex">
-      <b>搜尋索引尚未建立</b>請在後端執行 <code>python -m app.backend.scripts.build_title_index</code>（全量約 1 分鐘）。
-    </div>
-    <div v-else-if="state === 'error'" class="card state"><b>搜尋失敗</b>{{ errMsg }}<div style="margin-top:10px"><button class="btn" @click="run">重試</button></div></div>
-    <div v-else-if="state === 'loading' && !data" class="stack"><div v-for="i in 5" :key="i" class="sk" style="height:76px"></div></div>
+    <aside class="facets" aria-label="篩選條件">
+      <div class="spread"><h2>篩選條件</h2><button v-if="cat || from || to" class="link-btn small" type="button" @click="clearFilters">清除條件</button></div>
+      <div class="fgrp">
+        <label class="label" for="f-cat">類別</label>
+        <input id="f-cat" class="input" list="cat-options" v-model.trim="cat" placeholder="不限" data-testid="search-cat" :class="{ bad: !catValid }" />
+        <datalist id="cat-options"><option v-for="c in cats" :key="c.label" :value="c.label">{{ nameOf(c.label) }}</option></datalist>
+        <div v-if="!catValid" class="small bad-text">沒有「{{ cat }}」這個類別。</div>
+        <ul v-if="facet.length" class="flist" aria-label="目前結果中的類別">
+          <li v-for="[l, n] in facet" :key="l"><button type="button" :aria-pressed="cat === l" @click="cat = cat === l ? '' : l"><span><code>{{ l }}</code> {{ nameOf(l) }}</span><span class="num mute">{{ n }}</span></button></li>
+        </ul>
+      </div>
+      <div class="fgrp">
+        <span class="label">首次上傳年份</span>
+        <div class="yrs">
+          <input class="input" type="number" :min="YEARS.min" :max="YEARS.max" v-model.number="from" placeholder="起" aria-label="起始年份" data-testid="search-from" />
+          <span class="mute">–</span>
+          <input class="input" type="number" :min="YEARS.min" :max="YEARS.max" v-model.number="to" placeholder="迄" aria-label="結束年份" data-testid="search-to" :class="{ bad: !yearsValid }" />
+        </div>
+        <div v-if="!yearsValid" class="small bad-text">起始年份要早於結束年份。</div>
+        <ul class="flist"><li v-for="r in RANGES" :key="r[0]"><button type="button" :aria-pressed="isRange(r)" @click="setRange(r)">{{ r[0] }}</button></li></ul>
+      </div>
+    </aside>
 
-    <template v-if="data && state !== 'noindex'">
-      <div class="stack" style="gap:6px" :style="{ opacity: state === 'loading' ? 0.55 : 1 }">
+    <section class="res">
+      <div v-if="state === 'noindex'" class="panel state" data-testid="search-noindex">
+        <b>搜尋索引尚未建立</b>請在後端執行 <code>python -m app.backend.scripts.build_title_index</code>（全量約 1 分鐘）。
+      </div>
+      <div v-else-if="state === 'error'" class="panel state"><b>搜尋失敗</b>{{ errMsg }}<div style="margin-top:10px"><button class="btn" @click="run">重試</button></div></div>
+      <div v-else-if="state === 'loading' && !data" class="stack"><div v-for="i in 6" :key="i" class="sk" style="height:70px"></div></div>
+      <div v-else-if="state === 'idle'" class="panel state"><b>輸入標題裡的詞開始搜尋</b>結果依標題詞比對與向量相似度排序，並參考被引數。</div>
+
+      <div v-if="data && state !== 'noindex' && state !== 'error' && state !== 'idle'" :style="{ opacity: state === 'loading' ? 0.55 : 1 }">
         <div v-if="corrections.length" class="fix" data-testid="search-corrections">
           已自動更正：<span v-for="(c, i) in corrections" :key="i"><s>{{ c.from }}</s> → <b>{{ c.to }}</b><span v-if="i < corrections.length - 1">、</span></span>
         </div>
@@ -107,38 +124,42 @@ function clearFilters() { cat.value = ''; from.value = null; to.value = null }
           補全：<span v-for="(t, i) in completions" :key="i">{{ t.token }} → {{ t.variants.slice(0, 3).map((v) => v.word).join('／') }}<span v-if="i < completions.length - 1">；</span></span>
         </div>
         <QueryInspector :query="data.query" purpose="search" :context="{ shown: data.results.length }" />
-      </div>
-      <div v-if="!data.results.length" class="card state" data-testid="search-empty"><b>沒有結果</b>換個說法，或放寬類別與年份條件。</div>
-      <div class="stack" style="gap:10px">
-        <article v-for="(p, i) in data.results" :key="p.row" class="paper" data-testid="search-result" :data-row="p.row">
-          <div class="row" style="align-items:flex-start;gap:12px">
-            <span class="rank">{{ i + 1 }}</span>
-            <div style="min-width:0;flex:1">
-              <router-link :to="`/vertical/${p.row}`" class="paper-title" title="以這篇為種子，查前後研究">{{ p.title }}</router-link>
-              <div class="paper-meta">{{ authorsShort(p.authors) }}・{{ p.v1 }}</div>
-              <div class="paper-foot">
-                <span v-for="l in p.labels.slice(0, 3)" :key="l" class="chip sm" :title="nameOf(l)">{{ l }}</span>
-                <ImportanceBadge :importance="p.importance" />
-                <span class="mute small">{{ why(p) }}<template v-if="p.similarity != null">・相似度 {{ p.similarity.toFixed(2) }}</template></span>
+        <div v-if="!data.results.length" class="panel state" data-testid="search-empty"><b>沒有結果</b>換個說法，或放寬類別與年份條件。</div>
+        <div v-else class="list">
+          <article v-for="(p, i) in data.results" :key="p.row" class="paper" data-testid="search-result" :data-row="p.row">
+            <div class="paper-in">
+              <span class="rank">{{ i + 1 }}</span>
+              <div>
+                <router-link :to="`/vertical/${p.row}`" class="paper-title" title="以這篇為種子，查前後研究">{{ p.title }}</router-link>
+                <div class="paper-meta">{{ authorsShort(p.authors) }}・{{ p.v1 }}</div>
+                <div class="paper-foot">
+                  <span v-for="l in p.labels.slice(0, 3)" :key="l" class="chip code" :title="nameOf(l)">{{ l }}</span>
+                  <ImportanceBadge :importance="p.importance" />
+                  <span>{{ why(p) }}<template v-if="p.similarity != null">・相似度 {{ p.similarity.toFixed(2) }}</template></span>
+                </div>
               </div>
             </div>
-          </div>
-        </article>
+          </article>
+        </div>
       </div>
-    </template>
-  </section>
+    </section>
+  </div>
 </template>
 <style scoped>
-.sform { display:flex; flex-direction:column; gap:12px; padding:16px }
-.input.big { font-size:17px; padding:14px 16px }
-.filters { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end }
-.filters label { display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--mute) }
-.filters .input { min-width:150px }
-.filters .input.yr { min-width:0; width:96px }
-.filters .btn:last-child { margin-left:auto }
-.input.bad { border-color:var(--danger, #c0392b) }
-.bad-text { color:var(--danger, #c0392b) }
+.spage { display:grid; grid-template-columns:250px minmax(0,1fr); grid-template-areas:"top top" "facets res"; gap:22px 36px; align-items:start; padding-top:10px }
+.top { grid-area:top } .facets { grid-area:facets; position:sticky; top:76px } .res { grid-area:res; min-width:0; max-width:960px }
+.bar { display:flex; gap:10px; margin-top:10px; max-width:820px } .bar .input { font-size:16.5px; padding:11px 14px } .bar .btn { padding:0 20px }
+.facets h2 { font-size:15px }
+.fgrp { display:flex; flex-direction:column; gap:6px; padding:12px 0; border-top:1px solid var(--line); margin-top:10px }
+.fgrp + .fgrp { margin-top:0 }
+.yrs { display:flex; align-items:center; gap:8px }
+.flist { list-style:none; margin:2px 0 0; padding:0 }
+.flist button { display:flex; justify-content:space-between; gap:8px; width:100%; border:0; background:none; text-align:left; padding:4px 8px; margin:0 -8px; width:calc(100% + 16px); border-radius:var(--radius-sm); font-size:13.5px; color:var(--ink-2) }
+.flist button > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.flist button:hover { background:var(--surface-2) }
+.flist button[aria-pressed="true"] { background:var(--ink); color:var(--surface) } .flist button[aria-pressed="true"] .mute { color:inherit }
 .fix { font-size:14px; color:var(--ink-2) }
 .fix s { color:var(--mute) }
-.chip.sm { font-size:11.5px; padding:0 7px; line-height:20px; font-family:var(--mono) }
+.qi { margin:4px 0 12px }
+@media (max-width:860px) { .spage { grid-template-columns:minmax(0,1fr); grid-template-areas:"top" "facets" "res" } .facets { position:static } .flist { display:flex; flex-wrap:wrap; gap:4px } .flist button { width:auto; margin:0; border:1px solid var(--line) } .flist button > span:first-child { max-width:180px } }
 </style>

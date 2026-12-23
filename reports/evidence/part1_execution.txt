@@ -1,0 +1,36 @@
+Out [3]:
+Python 3.13.13 | faiss 1.16.1 |  | sentence-transformers 6.3.0
+Intel64 Family 6 Model 186 Stepping 2, GenuineIntel | logical CPUs 16 | faiss threads 2
+products 42994 | classes 860 | largest class Area Rugs 1316 | median class size 5
+products without class 2852 | queries without query_class 6 | queries whose class has no product 6
+
+Out [5]:
+IVF build seconds: 0.9086127000045963
+
+Out [5]:
+HNSW build seconds: 13.517937699973118
+
+Out [6]:
+Category-partitioned index build seconds: 0.119
+lists: 860 | extra memory: 66.7 MB
+
+Out [9]:
+checked 2400 (query, condition) pairs: filters identical, scores identical
+
+Out [11]:
+                       recall   mean_ms    p95_ms  violations  incomplete_rate
+method                                                                        
+Exact                1.000000  1.454886  2.442175           0         0.000000
+Post-filter IVF      0.889613  3.845179  5.196045           0         0.143750
+Category IVF (ours)  1.000000  0.197577  0.307045           0         0.000000
+IDSelector IVF       0.939530  1.558995  2.469960           0         0.043750
+IDSelector HNSW      0.946154  2.161666  3.130885           0         0.027083
+
+Out [12]:
+                       recall   mean_ms    p95_ms  violations  incomplete_rate
+method                                                                        
+Exact                1.000000  1.146725  1.727870           0         0.000000
+Post-filter IVF      0.853013  3.329053  4.302505           0         0.208333
+Category IVF (ours)  1.000000  0.131393  0.218805           0         0.000000
+IDSelector IVF       0.934514  1.299836  1.752235           0         0.058333
+IDSelector HNSW      0.938123  1.890600  2.538145           0         0.050000

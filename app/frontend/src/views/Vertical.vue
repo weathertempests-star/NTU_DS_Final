@@ -6,10 +6,11 @@ import { authorsShort, detex, gap, arxivUrl } from '../lib/format.js'
 import { journey, remember, titleOf } from '../lib/journey.js'
 import QueryInspector from '../components/QueryInspector.vue'
 import ImportanceBadge from '../components/ImportanceBadge.vue'
-import TimeAxis from '../components/TimeAxis.vue'
+import TimeMap from '../components/TimeMap.vue'
 import CiteText from '../components/CiteText.vue'
 import LineageMap from '../components/LineageMap.vue'
 import { llmState, AI } from '../lib/llm.js'
+import { nameOf } from '../lib/categories.js'
 
 const props = defineProps({ row: String })
 const route = useRoute()
@@ -18,7 +19,7 @@ const router = useRouter()
 const data = ref(null)
 const state = ref('loading') // loading | ready | error
 const refreshing = ref(false)
-const scope = ref('all') // 'all' 或某個類別代碼
+const scope = ref('all') // 'all'、類別代碼，或 'author:<作者 ID>'
 const onlyEvidence = ref(false)
 const relOn = ref(false)
 const rel = ref({}) // row -> { relation, reason }
@@ -30,7 +31,9 @@ const drawer = ref(false)
 const copied = ref(false)
 const hot = ref(null)
 const flash = ref(null)
-const absOpen = ref(false)
+const sel = ref(null) // 右側詳細資料顯示的論文 row；null = 種子
+const abstracts = ref({}) // row -> 摘要（選取時才抓）
+const authors = ref([]) // 種子的作者 [{ id, name, count }]；沒有作者資料時為空
 let enrichToken = 0
 
 const trail = computed(() => (route.query.trail ? String(route.query.trail).split(',').filter(Boolean) : []))
@@ -64,11 +67,13 @@ const allResults = computed(() => (data.value ? [...data.value.before.results, .
 async function load(keep = false) {
   if (keep) refreshing.value = true; else state.value = 'loading'
   try {
-    const d = await api.vertical(Number(props.row), scope.value === 'all' ? 'all' : 'category', scope.value === 'all' ? null : scope.value)
+    const kind = scope.value === 'all' ? 'all' : scope.value.startsWith('author:') ? 'author' : 'category'
+    const d = await api.vertical(Number(props.row), kind, kind === 'all' ? null : scope.value.replace(/^author:/, ''))
     data.value = d
     remember(d.seed.row, d.seed.title)
     for (const r of [...d.before.results, ...d.after.results]) remember(r.row, r.title)
-    if (!journey.category && d.seed.labels?.length) journey.category = d.seed.labels[0]
+    if (!journey.entity && d.seed.labels?.length) journey.entity = { type: 'category', id: d.seed.labels[0], label: d.seed.labels[0] }
+    if (!allResults.value.some((r) => r.row === sel.value)) sel.value = null
     rel.value = {}; relOn.value = false; relState.value = 'idle'; picked.value = picked.value.filter((r) => [...d.before.results, ...d.after.results].some((x) => x.row === r))
     state.value = 'ready'
     enrich()
@@ -98,6 +103,22 @@ async function enrich() {
     }
   } catch (err) { /* 補抓失敗不影響瀏覽 */ }
 }
+// 選取一篇：右側顯示摘要與證據（再點一次回到種子）
+async function select(row, toggle = true) {
+  sel.value = toggle && sel.value === row ? null : row
+  if (sel.value == null || abstracts.value[row] != null) return
+  try { const p = await api.paper(row); abstracts.value = { ...abstracts.value, [row]: p.abstract || '' } } catch (e) { abstracts.value = { ...abstracts.value, [row]: '' } }
+}
+const sideOf = (row) => (data.value?.before.results.some((r) => r.row === row) ? 'before' : 'after')
+const detail = computed(() => {
+  if (!data.value) return null
+  const r = allResults.value.find((x) => x.row === sel.value)
+  if (!r) return { ...data.value.seed, seed: true }
+  return { ...r, side: sideOf(r.row), abstract: abstracts.value[r.row] }
+})
+const scopeAuthor = computed(() => (scope.value.startsWith('author:') ? authors.value.find((a) => 'author:' + a.id === scope.value) : null))
+const linkedAuthors = computed(() => authors.value.filter((a) => a.id))
+function pickScopeAuthor(e) { scope.value = e.target.value || 'all' }
 async function toggleRel() {
   if (relOn.value) { relOn.value = false; return }
   relOn.value = true
@@ -123,6 +144,7 @@ function jump(row) {
 function pickFromMap(row) {
   const r = allResults.value.find((x) => x.row === row)
   if (onlyEvidence.value && r && !hasEv(r)) onlyEvidence.value = false
+  select(row, false)
   jump(row)
 }
 async function makeDraft() {
@@ -141,55 +163,51 @@ const draftGroups = computed(() => (draft.value?.groups ?? [])
   .filter((g) => g.name && g.cites.length))
 const rowOfRef = (n) => draft.value?.references.find((r) => r.n === n)?.row ?? null
 watch(scope, () => load(true))
-onMounted(() => load())
+onMounted(() => {
+  load()
+  api.paperAuthors(Number(props.row)).then((r) => { authors.value = r }).catch(() => {}) // 沒有作者索引時只顯示姓名文字
+})
 </script>
 <template>
-  <div v-if="state === 'error'" class="card state"><b>論文載入失敗</b>編號不存在或後端未啟動。
+  <div v-if="state === 'error'" class="panel state"><b>論文載入失敗</b>編號不存在或後端未啟動。
     <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" @click="load()">重試</button><router-link to="/" class="btn quiet">回首頁</router-link></div>
   </div>
-  <div v-else-if="state === 'loading'" class="stack"><div class="sk" style="height:170px"></div><div class="sk" style="height:150px"></div><div class="cols"><div class="sk" style="height:400px"></div><div class="sk" style="height:400px"></div></div></div>
+  <div v-else-if="state === 'loading'" class="stack"><div class="sk" style="height:84px;max-width:820px"></div><div class="sk" style="height:380px"></div><div class="cols"><div class="sk" style="height:400px"></div><div class="sk" style="height:400px"></div></div></div>
   <div v-else class="stack">
     <nav v-if="trail.length" class="trail" data-testid="breadcrumb" aria-label="種子路徑">
-      <span class="mute small">路徑：</span>
+      <span class="mute small">種子路徑</span>
       <template v-for="t in trail" :key="t"><router-link :to="`/vertical/${t}`" class="chip" :title="titleOf(t)">{{ titleOf(t) }}</router-link><span class="mute">→</span></template>
-      <span class="chip accent">目前</span>
+      <span class="chip plain">目前</span>
     </nav>
 
-    <section class="card seed" data-testid="seed">
-      <div class="spread" style="align-items:flex-start">
-        <div class="eyebrow">種子論文</div>
-        <div class="row"><span v-for="l in data.seed.labels" :key="l" class="chip">{{ l }}</span></div>
-      </div>
-      <h1>{{ data.seed.title }}</h1>
-      <div class="paper-meta" style="font-size:14px">{{ authorsShort(data.seed.authors, 8) }}・首次上傳 {{ data.seed.v1 }}</div>
-      <p v-if="data.seed.abstract" class="abs" :class="{ open: absOpen }">{{ detex(data.seed.abstract) }}</p>
-      <div class="row" style="margin-top:10px">
+    <header class="seed" data-testid="seed">
+      <h1 class="serif">{{ data.seed.title }}</h1>
+      <div class="smeta">
+        <span v-if="authors.length" data-testid="seed-authors"><template v-for="(a, i) in authors.slice(0, 8)" :key="i"><template v-if="i">、</template><router-link v-if="a.id" :to="`/timeline/author/${a.id}`" :title="`${a.name} 的時間軸（${a.count} 篇）`">{{ a.name }}</router-link><template v-else>{{ a.name }}</template></template><template v-if="authors.length > 8"> 等 {{ authors.length }} 人</template></span>
+        <span v-else>{{ authorsShort(data.seed.authors, 8) }}</span>
+        <span class="num">首次上傳 {{ data.seed.v1 }}</span>
+        <router-link v-for="l in data.seed.labels" :key="l" class="chip code" :to="`/timeline/category/${l}`" :title="nameOf(l)">{{ l }}</router-link>
         <ImportanceBadge :importance="data.seed.importance" />
-        <button v-if="(data.seed.abstract || '').length > 260" class="btn quiet sm" type="button" @click="absOpen = !absOpen">{{ absOpen ? '收合摘要' : '展開摘要' }}</button>
-        <a :href="arxivUrl(data.seed.arxiv_id)" target="_blank" rel="noopener" class="btn quiet sm">arXiv ↗</a>
       </div>
-    </section>
+      <details v-if="data.seed.abstract" class="sabs"><summary>摘要</summary>{{ detex(data.seed.abstract) }}</details>
+    </header>
 
-    <section class="card">
-      <div class="spread" style="margin-bottom:6px">
-        <h3>時間分布</h3>
-        <span class="mute small num">前 {{ data.before.results.length }} 篇・後 {{ data.after.results.length }} 篇</span>
-      </div>
-      <TimeAxis :seed="data.seed" :before="data.before.results" :after="data.after.results" :hot="hot" @hover="hot = $event" @pick="jump" />
-    </section>
-
-    <section class="toolbar card" :aria-busy="refreshing">
+    <section class="toolbar" :aria-busy="refreshing">
       <div class="row">
-        <span class="mute small">範圍</span>
-        <div class="seg" role="group" aria-label="範圍" data-testid="scope">
+        <span class="label">範圍</span>
+        <div class="seg sm" role="group" aria-label="範圍" data-testid="scope">
           <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'" data-testid="scope-all">全 arXiv</button>
           <button v-for="l in data.seed.labels.slice(0, 3)" :key="l" type="button" :aria-pressed="scope === l" @click="scope = l" :data-testid="`scope-${l}`">只看 {{ l }}</button>
         </div>
+        <select v-if="linkedAuthors.length" class="pickauth" :class="{ on: scopeAuthor }" :value="scopeAuthor ? scope : ''" @change="pickScopeAuthor" aria-label="只看某位作者" data-testid="scope-author">
+          <option value="">只看作者…</option>
+          <option v-for="a in linkedAuthors" :key="a.id" :value="'author:' + a.id">{{ a.name }}（{{ a.count }} 篇）</option>
+        </select>
         <span v-if="refreshing" class="mute small">更新中<span class="dots"></span></span>
       </div>
       <div class="row">
         <label class="check"><input type="checkbox" v-model="onlyEvidence" data-testid="only-evidence" /> 只看有引用證據</label>
-        <button class="btn" :class="relOn ? 'ai' : 'ghost'" type="button" :aria-pressed="relOn" :disabled="relState === 'loading' || relState === 'unavailable'" @click="toggleRel" data-testid="order-llm">
+        <button class="btn sm quiet" :class="{ on: relOn }" type="button" :aria-pressed="relOn" :disabled="relState === 'loading' || relState === 'unavailable'" @click="toggleRel" data-testid="order-llm">
           <span v-if="relState === 'loading'">判讀中（{{ allResults.length }} 篇）<span class="dots"></span></span>
           <span v-else-if="relOn">已依關係排序</span>
           <span v-else-if="relState === 'error'">重試判讀</span>
@@ -202,50 +220,82 @@ onMounted(() => load())
     <div v-if="relOn && relState === 'done'" class="row legend" data-testid="rel-legend">
       <span v-for="(v, k) in REL" :key="k" class="row" style="gap:6px" :title="v.hint"><span class="reltag" :style="{ background: v.color }">{{ v.label }}</span><span class="mute small num">{{ relCounts[k] ?? 0 }}</span></span>
     </div>
-    <LineageMap v-if="relOn && relState === 'done'" :seed="data.seed" :papers="allResults" :rel="rel" :hot="hot" @hover="hot = $event" @pick="pickFromMap" />
 
-    <div class="cols" :style="{ opacity: refreshing ? 0.5 : 1 }">
-      <section v-for="col in COLS" :key="col.key" :data-testid="`col-${col.key}`" class="stack" style="--g:10px">
-        <header class="colhead" :class="col.key">
-          <div>
-            <h2>{{ col.key === 'before' ? '←' : '' }} {{ col.title }} {{ col.key === 'after' ? '→' : '' }}</h2>
-          </div>
-          <div class="mute small num" style="text-align:right">{{ evCount(col.key) }} 篇有引用證據</div>
-        </header>
-        <QueryInspector :query="data[col.key].query" :purpose="col.key" :context="{ shown: data[col.key].results.length }" />
-        <article v-for="(r, i) in view(col.key)" :key="r.row" class="paper" data-testid="result" :data-row="r.row"
-                 :class="{ hot: hot === r.row, flash: flash === r.row, dim: relOn && rel[r.row]?.relation === 'lexical_only', sel: picked.includes(r.row) }"
-                 @mouseenter="hot = r.row" @mouseleave="hot = null">
-          <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
-            <span class="rank">{{ i + 1 }}</span>
-            <div style="min-width:0;flex:1">
-              <div class="row" style="align-items:flex-start;flex-wrap:nowrap;justify-content:space-between">
-                <a href="#" class="paper-title" @click.prevent="reseed(r)" title="設為種子">{{ r.title }}</a>
-                <label class="pick" title="選取以草擬 related work"><input type="checkbox" :value="r.row" v-model="picked" :data-testid="`pick-${r.row}`" /><span>{{ picked.includes(r.row) ? '已選' : '選取' }}</span></label>
-              </div>
-              <div class="paper-meta">{{ authorsShort(r.authors) }}・{{ r.v1 }}・<b>{{ gap(r.v1_ts, data.seed.v1_ts) }}</b></div>
-              <div class="paper-foot">
-                <span v-if="r.evidence?.cited_by_seed" class="chip good" title="種子引用了這篇">✓ 被種子引用</span>
-                <span v-if="r.evidence?.cites_seed" class="chip good" title="這篇引用了種子">✓ 引用種子</span>
-                <span v-if="!hasEv(r)" class="chip plain" title="與種子之間沒有引用關係，只有標題相似">無引用證據</span>
-                <span class="simbar"><i><b :style="{ width: Math.round(Math.max(0, Math.min(1, r.similarity)) * 100) + '%' }"></b></i>相似度 {{ r.similarity.toFixed(2) }}</span>
-                <ImportanceBadge :importance="r.importance" />
-                <span class="acts"><a :href="arxivUrl(r.arxiv_id)" target="_blank" rel="noopener" class="small">arXiv ↗</a>
-                  <button class="btn ghost sm" type="button" @click="reseed(r)" data-testid="reseed">設為種子 →</button></span>
-              </div>
-              <div v-if="relOn && rel[r.row]" class="reason">
-                <span class="reltag" :style="{ background: REL[rel[r.row].relation]?.color }">{{ REL[rel[r.row].relation]?.label ?? rel[r.row].relation }}</span>
-                <span>{{ rel[r.row].reason }}</span>
-              </div>
-            </div>
-          </div>
-        </article>
-        <div v-if="!view(col.key).length" class="card state">
-          <b>{{ onlyEvidence && data[col.key].results.length ? '沒有帶引用證據的論文' : col.empty }}</b>
-          <span v-if="onlyEvidence && data[col.key].results.length">取消「只看有引用證據」可看其餘 {{ data[col.key].results.length }} 篇。</span>
-          <span v-else-if="scope !== 'all'">可改用「全 arXiv」範圍。</span>
+    <div class="work" :style="{ opacity: refreshing ? 0.5 : 1 }">
+      <div class="lead">
+        <section class="panel"><TimeMap :seed="data.seed" :before="view('before')" :after="view('after')" :hot="hot" :sel="sel" @hover="hot = $event" @pick="pickFromMap" /></section>
+        <LineageMap v-if="relOn && relState === 'done'" :seed="data.seed" :papers="allResults" :rel="rel" :hot="hot" @hover="hot = $event" @pick="pickFromMap" />
+      </div>
+      <aside v-if="detail" class="panel detail" :class="detail.side" data-testid="detail" aria-live="polite">
+        <div class="spread"><span class="label side">{{ detail.seed ? '種子論文的摘要' : detail.side === 'before' ? '前人研究' : '後續研究' }}</span>
+          <button v-if="!detail.seed" class="link-btn small" type="button" @click="sel = null">回到種子</button></div>
+        <template v-if="!detail.seed">
+          <h2 class="serif">{{ detail.title }}</h2>
+          <div class="mute">{{ authorsShort(detail.authors, 6) }}</div>
+          <div class="mute num">{{ detail.v1 }}・{{ gap(detail.v1_ts, data.seed.v1_ts) }}・相似度 {{ detail.similarity.toFixed(2) }}</div>
+        </template>
+        <div v-if="!detail.seed" class="row dchips">
+          <span v-if="detail.evidence?.cited_by_seed" class="chip good">種子引用了這篇</span>
+          <span v-if="detail.evidence?.cites_seed" class="chip good">這篇引用了種子</span>
+          <span v-if="!hasEv(detail)" class="chip plain">無引用證據</span>
+          <ImportanceBadge :importance="detail.importance" />
+          <span v-for="l in detail.labels" :key="l" class="chip code">{{ l }}</span>
         </div>
-      </section>
+        <div v-if="relOn && rel[detail.row]" class="reason"><span class="reltag" :style="{ background: REL[rel[detail.row].relation]?.color }">{{ REL[rel[detail.row].relation]?.label }}</span><span>{{ rel[detail.row].reason }}</span></div>
+        <div class="dabs">
+          <template v-if="detail.abstract">{{ detex(detail.abstract) }}</template>
+          <span v-else-if="detail.abstract === ''" class="mute">沒有摘要。</span>
+          <template v-else><div v-for="i in 5" :key="i" class="sk" :style="{ height: '12px', margin: '8px 0', width: i === 5 ? '55%' : '100%' }"></div></template>
+        </div>
+        <div class="row dact">
+          <button v-if="!detail.seed" class="btn sm" type="button" @click="reseed(detail)">設為種子 →</button>
+          <a :href="arxivUrl(detail.arxiv_id)" target="_blank" rel="noopener" class="btn quiet sm">arXiv ↗</a>
+        </div>
+      </aside>
+
+      <div class="cols">
+        <section v-for="col in COLS" :key="col.key" :data-testid="`col-${col.key}`">
+          <header class="colhead" :class="col.key">
+            <h2>{{ col.title }}</h2>
+            <span class="mute small num">{{ evCount(col.key) }}／{{ data[col.key].results.length }} 篇有引用證據</span>
+          </header>
+          <QueryInspector :query="data[col.key].query" :purpose="col.key" :context="{ shown: data[col.key].results.length, authorName: scopeAuthor?.name }" />
+          <div v-if="view(col.key).length" class="list">
+            <article v-for="(r, i) in view(col.key)" :key="r.row" class="paper" data-testid="result" :data-row="r.row"
+                     :class="{ hot: hot === r.row || sel === r.row, flash: flash === r.row, dim: relOn && rel[r.row]?.relation === 'lexical_only', sel: picked.includes(r.row) }"
+                     @mouseenter="hot = r.row" @mouseleave="hot = null">
+              <div class="paper-in">
+                <span class="rank">{{ i + 1 }}</span>
+                <div>
+                  <button type="button" class="paper-title" :aria-expanded="sel === r.row" title="看摘要" @click="select(r.row)">{{ r.title }}</button>
+                  <div class="paper-meta">{{ authorsShort(r.authors, 3) }}・<span class="nb">{{ r.v1 }}</span>・<span class="nb">{{ gap(r.v1_ts, data.seed.v1_ts) }}</span></div>
+                  <div class="paper-foot">
+                    <span v-if="r.evidence?.cited_by_seed" class="chip good" title="種子引用了這篇">✓ 被種子引用</span>
+                    <span v-if="r.evidence?.cites_seed" class="chip good" title="這篇引用了種子">✓ 引用種子</span>
+                    <span v-if="!hasEv(r)" class="chip plain" title="與種子之間沒有引用關係，只有標題相似">無引用證據</span>
+                    <span class="simbar"><i><b :style="{ width: Math.round(Math.max(0, Math.min(1, r.similarity)) * 100) + '%' }"></b></i>相似度 {{ r.similarity.toFixed(2) }}</span>
+                    <ImportanceBadge :importance="r.importance" />
+                  </div>
+                  <div v-if="relOn && rel[r.row]" class="reason">
+                    <span class="reltag" :style="{ background: REL[rel[r.row].relation]?.color }">{{ REL[rel[r.row].relation]?.label ?? rel[r.row].relation }}</span>
+                    <span>{{ rel[r.row].reason }}</span>
+                  </div>
+                  <p v-if="sel === r.row" class="inabs">{{ abstracts[r.row] != null ? detex(abstracts[r.row]) || '沒有摘要。' : '載入摘要中…' }}</p>
+                  <div class="acts">
+                    <label class="pick" title="選取以草擬 related work"><input type="checkbox" :value="r.row" v-model="picked" :data-testid="`pick-${r.row}`" />{{ picked.includes(r.row) ? '已選' : '選取' }}</label>
+                    <button class="link-btn" type="button" @click="reseed(r)" data-testid="reseed">設為種子 →</button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+          <div v-else class="panel state">
+            <b>{{ onlyEvidence && data[col.key].results.length ? '沒有帶引用證據的論文' : col.empty }}</b>
+            <span v-if="onlyEvidence && data[col.key].results.length">取消「只看有引用證據」可看其餘 {{ data[col.key].results.length }} 篇。</span>
+            <span v-else-if="scope !== 'all'">可改用「全 arXiv」範圍。</span>
+          </div>
+        </section>
+      </div>
     </div>
   </div>
 
@@ -281,7 +331,7 @@ onMounted(() => load())
               </li>
             </ol>
           </div>
-          <p class="ai-text" style="margin:0"><CiteText :text="draft.paragraph" :rows="draftRows" :active="hot" @hover="hot = $event" /></p>
+          <p class="ai-text" style="margin:14px 0 0"><CiteText :text="draft.paragraph" :rows="draftRows" :active="hot" @hover="hot = $event" /></p>
           <div>
             <div class="eyebrow" style="margin-bottom:6px">參考文獻</div>
             <ol class="refs"><li v-for="r in draft.references" :key="r.n" :class="{ on: hot === r.row }"><span class="cite">{{ r.n }}</span><span>{{ detex(r.citation) }}</span></li></ol>
@@ -296,22 +346,36 @@ onMounted(() => load())
 </template>
 <style scoped>
 .trail { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
-.trail .chip { max-width:220px; overflow:hidden; text-overflow:ellipsis }
-.seed h1 { font-size:27px; margin:8px 0 6px }
-.abs { color:var(--ink-2); max-width:86ch; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
-.abs.open { display:block }
-.toolbar { position:sticky; top:58px; z-index:20; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:10px 16px }
+.trail .chip { max-width:220px; overflow:hidden; text-overflow:ellipsis; display:inline-block }
+.seed h1 { font-size:30px; font-weight:600; line-height:1.25; max-width:1100px; text-wrap:pretty }
+.smeta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin-top:8px; font-size:14px; color:var(--ink-2) }
+.toolbar { position:sticky; top:var(--top); z-index:20; display:flex; justify-content:space-between; gap:8px 16px; flex-wrap:wrap; padding:9px 0; background:var(--bg); border-bottom:1px solid var(--line) }
+.pickauth { font:inherit; font-size:12.5px; padding:4px 8px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); background:var(--surface); color:var(--ink-2); max-width:210px }
+.pickauth.on { border-color:var(--ink); color:var(--ink); font-weight:600 }
 .check { display:inline-flex; align-items:center; gap:6px; cursor:pointer; color:var(--ink-2); font-size:13.5px }
-.check input { width:15px; height:15px; accent-color:var(--accent) }
+.check input, .pick input { width:14px; height:14px; accent-color:var(--accent); margin:0 }
 .legend { gap:14px }
-.colhead { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; padding-bottom:8px; border-bottom:2px solid var(--line-strong) }
-.stack[style*="--g"] > * + * { margin-top:var(--g) }
-.paper.sel { border-color:var(--accent); background:color-mix(in srgb,var(--accent-soft) 35%,var(--surface)) }
-.acts { margin-left:auto; display:inline-flex; align-items:center; gap:10px; white-space:nowrap }
-.pick { flex:none; display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--mute); cursor:pointer; border:1px solid var(--line); border-radius:999px; padding:1px 9px 1px 7px; white-space:nowrap }
-.pick:hover { border-color:var(--accent-line); color:var(--accent) }
-.pick input { width:13px; height:13px; accent-color:var(--accent); margin:0 }
-.paper.sel .pick { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
+.cols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-items:start }
+/* 左：時間圖與兩欄清單；右：選取論文的摘要，捲動時固定 */
+.work { display:grid; grid-template-columns:minmax(0,1fr) 340px; grid-template-areas:"lead detail" "cols detail"; gap:20px 24px; align-items:start; transition:opacity .15s }
+.lead { grid-area:lead; min-width:0 } .lead > * + * { margin-top:16px }
+.detail { grid-area:detail; position:sticky; top:calc(var(--top) + 58px); max-height:calc(100vh - var(--top) - 76px); display:flex; flex-direction:column; gap:7px; border-top:3px solid var(--ink) }
+.detail.before { border-top-color:var(--past) } .detail.after { border-top-color:var(--next) }
+.detail.before .side { color:var(--past) } .detail.after .side { color:var(--next-ink) }
+.detail h2 { font-size:19px; font-weight:600; line-height:1.35 }
+.dchips { gap:6px } .dabs { overflow:auto; min-height:60px; font-size:14px; line-height:1.65; color:var(--ink-2); border-top:1px solid var(--line); padding-top:9px }
+.dact { padding-top:4px }
+.work > .cols { grid-area:cols }
+.colhead { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-bottom:6px; border-bottom:2px solid var(--past) }
+.colhead.after { border-color:var(--next) }
+section > .qi { margin:9px 0 10px }
+.paper-title { font-size:16px }
+.acts { display:flex; justify-content:space-between; align-items:center; margin-top:7px; font-size:12.5px }
+.pick { display:inline-flex; align-items:center; gap:5px; color:var(--ink-2); cursor:pointer }
+.sabs { display:none; font-size:14px; color:var(--ink-2); max-width:80ch; margin-top:8px } .sabs summary { cursor:pointer; color:var(--accent); font-weight:600 }
+.inabs { display:none; font-size:14px; color:var(--ink-2) }
+@media (max-width:1180px) { .work { grid-template-columns:minmax(0,1fr); grid-template-areas:"lead" "cols" } .detail { display:none } .inabs, .sabs { display:block } }
+@media (max-width:760px) { .cols { grid-template-columns:minmax(0,1fr) } .toolbar { position:static } .seed h1 { font-size:24px } }
 .refs { list-style:none; padding:0; margin:0 }
 .refs li { display:flex; gap:8px; padding:6px 8px; border-radius:8px; font-size:13.5px }
 .refs li.on { background:var(--accent-soft) }
@@ -322,5 +386,4 @@ onMounted(() => load())
 .groups .gname::before { content:counter(g) '. '; color:var(--ai); font-weight:700 }
 .groups .gcites { flex:none; white-space:nowrap }
 .groups .cite { cursor:default }
-@media (max-width:900px) { .toolbar { position:static } }
 </style>

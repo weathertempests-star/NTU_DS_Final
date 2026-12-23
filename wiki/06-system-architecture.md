@@ -24,11 +24,13 @@
 app/backend/
 ├── main.py              # 建立 FastAPI app、自動掛上 api/*.py 的 router
 ├── config.py            # 路徑、環境變數（DEMO_OFFLINE、ANTHROPIC_API_KEY、OPENALEX_API_KEY…）
+├── data/authors.py      # 作者索引：作者 ↔ rows、姓名詞 → 作者（12/23）
 ├── data/store.py        # 載入向量、v1_ts、line_offsets、labels posting list；依 row 讀標題與 metadata
 ├── engine/              # base.py（SearchResult、get_engine）、exact.py、filters.py（Qdrant 風格 filter → rows）
 ├── services/
 │   ├── timeline.py      # 每年篇數、排列檢定、轉向程度、代表作、合併 terms／eras、compare
 │   ├── terms.py         # 轉變詞、時期、兩段比較（batch2）
+│   ├── authors.py       # 作者搜尋、簡介、論文的作者清單（12/23）
 │   └── vertical.py      # 縱向查詢（前／後）、去重
 ├── openalex/
 │   ├── crawler.py       # 背景抓取（免費 DOI 端點、限速、花費檢查）
@@ -36,7 +38,7 @@ app/backend/
 │   ├── store.py         # importance、citation_evidence、label_coverage、百分位保護
 │   ├── common.py、report.py
 ├── llm/                 # service.py（Claude 呼叫、驗證重試）、tasks.py（各任務 prompt 與 schema）、cache.py（SQLite）
-├── scripts/             # prepare_data.py、make_subset.py、build_title_index.py、build_abstract_terms.py
+├── scripts/             # prepare_data.py、make_subset.py、build_title_index.py、build_abstract_terms.py、build_author_index.py、eval_app.py
 └── api/                 # core.py、timeline.py、vertical.py、llm.py、openalex.py
 ```
 
@@ -48,12 +50,12 @@ app/backend/
 |---|---|---|---|
 | GET | `/api/health` | — | 載入狀態、資料筆數 |
 | GET | `/api/categories` | `q` | 符合的類別代碼與篇數 |
-| GET | `/api/authors/candidates` | `name` | **未實作**（設計保留）：OpenAlex 候選作者。見 [08](08-findings-limitations.md) L16 |
-| GET | `/api/timeline` | `entity_type`（目前只有 `category`）、`entity_id`、`text`（`title`／`title_abstract`，預設 `title`） | 每年篇數、`shift`（obs、null、ratio、p、`level`、`terms`；`title_abstract` 另有 `terms_title`、`abstract_terms`）、`eras` |
-| GET | `/api/timeline/compare` | `entity_type`、`entity_id`、`a_from`、`a_to`、`b_from`、`b_to`、`text` | 兩段的篇數與 ↓／↑ 各 ≤ 5 個詞；區間不合法或某段 < 20 篇回 400；`title_abstract` 但詞表未建回 409 |
+| GET | `/api/authors`、`/api/authors/{id}`、`/api/papers/{row}/authors` | `q`、`limit`（預設 8） | 作者候選、單一作者簡介、論文的作者清單；沒有作者索引時 503 |
+| GET | `/api/timeline` | `entity_type`（`category`／`author`）、`entity_id`（類別代碼或作者 ID）、`text`（`title`／`title_abstract`，預設 `title`） | 每年篇數、`shift`（obs、null、ratio、p、`level`、`terms`；`title_abstract` 另有 `terms_title`、`abstract_terms`）、`eras` |
+| GET | `/api/timeline/compare` | `entity_type`、`entity_id`、`a_from`、`a_to`、`b_from`、`b_to`、`text` | 兩段的篇數與 ↓／↑ 各 ≤ 5 個詞；區間不合法或某段 < 20 篇（作者 < 10 篇）回 400；`title_abstract` 但詞表未建回 409 |
 | GET | `/api/timeline/representatives` | 同上 + `year`、`k`（預設 5）、`n_candidates`（預設 20） | 代表作 + 查詢檢視器資料 |
 | GET | `/api/papers/{row}` | — | 單篇 metadata + OpenAlex 重要程度 |
-| POST | `/api/vertical` | `seed_row`、`scope`（`all`／`category`）、`scope_value`、`k`（預設 10） | `before`、`after` 兩個列表 + 兩組查詢檢視器資料 |
+| POST | `/api/vertical` | `seed_row`、`scope`（`all`／`category`／`author`）、`scope_value`、`k`（預設 10） | `before`、`after` 兩個列表 + 兩組查詢檢視器資料 |
 | POST | `/api/search` | `text`、`category`、`year_from`、`year_to`、`k`（預設 20）、`engine`（預設 `router`） | 模糊標題比對 + filtered ANN 的融合結果、查詢檢視器資料（含更正的詞）。見 [13](13-search-filtered-ann.md) |
 | GET | `/api/search/status` | — | 標題索引、router 索引、編碼器狀態；觸發 router 背景建索引 |
 | POST | `/api/llm/shift` | `entity_id`、`year`、`prev_year`、`prev_rows`、`rows`、`terms`（可選）、`lang` | 轉變卡：`headline`、`before`／`after`／`continuing`（每點 `{point, cites}`）、`cited_rows`、`summary` |
@@ -112,7 +114,9 @@ batch2 新增端點的詳細規則見 `docs/contracts/part-d.md` 末尾的「bat
 
 元件：`EntitySearch`、`AuthorCandidates`、`CountChart`、`ShiftChart`、`RepresentativeList`、`PaperCard`、`ScopeToggle`、`VerticalColumns`、`QueryInspector`。版面與配色沿用設計畫布。
 
-**實際檔案（2026-12-11）：**
+**實際檔案（2026-12-11；12/23 改版的變動見下）：**
+
+12/23 改版：`components/SearchBox.vue`（頂列與首頁共用的搜尋框）、`MiniTimeline.vue`（首頁的小型時間軸）、`TimeMap.vue`（前後研究頁的時間圖，取代 `TimeAxis.vue`）；`views/Search.vue` 改為左側篩選；路由為 `/timeline/:type(category|author)/:id`。
 
 - **頁面：**
   - `views/Home.vue`：搜尋與建議類別，含覆蓋率標籤。
@@ -124,7 +128,7 @@ batch2 新增端點的詳細規則見 `docs/contracts/part-d.md` 末尾的「bat
   - `EraStrip`：時期條。
   - `LineageMap`：縱向脈絡圖。
   - `QueryInspector`：白話句、條件標籤、技術細節。
-  - 其他：`ImportanceBadge`、`CiteText`、`TimeAxis`。
+  - 其他：`ImportanceBadge`、`CiteText`。
 - **lib：**
   - `query.js`：`describeFilter`、`describeQuery`，把 filter JSON 轉成中文標籤。
   - `categories.js`：`coverageChip`。
@@ -139,7 +143,7 @@ batch2 新增端點的詳細規則見 `docs/contracts/part-d.md` 末尾的「bat
 | `line_offsets.npy` | `timeline_scan.py` | 依 row 直接讀 payload |
 | `v1_ts.npy` | **待新增**（目前只有 `v1_ym.npy`） | 縱向查詢需要秒級時間 |
 | labels posting list | 啟動時由 payload 建立，或預存成 `.npz` | 類別篩選 |
-| 作者 rows | OpenAlex 對應結果（SQLite 快取） | 作者篩選 |
+| 作者 rows | `build_author_index`（來源是本機 OpenAlex SQLite） | 作者篩選、姓名搜尋 |
 | HNSW index | benchmark 的 cache 檔 | 縱向查詢的 ANN |
 
 ## 效能預算

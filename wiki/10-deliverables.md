@@ -9,7 +9,18 @@
 | **12/15** | 簡報 PDF（10 分鐘，重點：D 的動機、使用者需求、解決的問題） |
 | **12/28** | 報告 PDF（≤ 10 頁）、Part II C 程式（`.py`）、影片 mp4（10 分鐘，講 D） |
 
-## 目前狀態（2026-12-11）
+## 目前狀態（2026-12-23）
+
+| 12/28 要交的 | 狀態 |
+|---|---|
+| Part I A–C | ✅ 程式與結果完成（[part1/README.md](../part1/README.md)） |
+| Part II A–C | ✅ 兩組各 1,000 題的證據在 [reports/evidence](../reports/evidence/README.md) |
+| Part II C 的 `.py` | ✅ `Term_Project_Part_II_my_method.py`，邊界與對抗測試通過 |
+| D 原型 | ✅ 介面改版與作者時間軸完成 |
+| 報告 PDF（≤ 10 頁） | ⬜ 未寫 |
+| 影片 mp4（10 分鐘） | ⬜ 未錄；點擊路徑見 [runbook](../docs/demo-runbook.md) |
+
+## 12/11 的狀態（保留作紀錄）
 
 | 項目 | 狀態 |
 |---|---|
@@ -28,7 +39,7 @@
 - [ ] 重建之後不要再改停用詞或 `TERMS_VERSION`：shift 的快取鍵含 terms，terms 一變，離線 demo 就查不到快取。
 - [ ] 簡報當下不要讓爬蟲還在寫入，否則百分位可能在中途改變，代表論文跟著換掉。
 - [ ] 簡報前照 [docs/demo-runbook.md](../docs/demo-runbook.md) 以 `DEMO_OFFLINE=1` 啟動並執行暖機（`python -m app.backend.warmup`）。
-- [ ] 簡報不提作者時間軸（未實作，[08](08-findings-limitations.md) L16）。
+- [x] 簡報不提作者時間軸（12/15 時未實作；12/23 完成）。
 - [ ] 重啟 8000 埠上的舊後端：使用者自己開的 dev server（5173）透過它看到的是舊介面，沒有時期條，也沒有 `/timeline/compare`。
 
 ## 簡報（16 分）— 12/15
@@ -48,27 +59,27 @@
 
 Part II 部分需包含：
 
-- [ ] A／B／C 的執行證據（截圖）
-- [ ] 查詢時間與 recall（Summary 表、依符合筆數分組的表）
-- [ ] C 的方法說明、參數、recall–latency 曲線
+- [ ] A／B／C 的執行證據（圖檔已備：`reports/evidence/part2_abc_*.png`）
+- [ ] 查詢時間與 recall（同上，含依符合筆數分組的表）
+- [ ] C 的方法說明、參數、recall–latency 圖（[03](03-method-c.md)、`reports/evidence/part2_recall_latency.png`）
 - [ ] D 的設計、評估結果（E1–E5、E7，見 [07](07-metrics-evaluation.md)）
 - [ ] 轉向指標的 A／B 對照表與限制段落（[評估報告](../reports/2026-12-11-shift-metric-evaluation.md) §5 可直接用）
 - [ ] 限制（見 [08](08-findings-limitations.md)，含 L11–L15）
 
-（報告另需 Part I A–C，本 wiki 不涵蓋。）
+（報告另需 Part I A–C，數字與圖在 [part1/README.md](../part1/README.md)。）
 
 ## Part II C 程式（code evaluation 10 分）— 12/28
 
-- [ ] 遵守介面：`build(ctx)`、`search(query, conditions, k)`，`METHODS = [...]`
-- [ ] 不修改 `Term_Project_Part_II_filtered_bench.py`
-- [ ] 只依賴 `numpy`、`faiss` 與標準函式庫（避免 TA 環境裝不起來）
+- [x] 遵守介面：`build(ctx)`、`search(query, conditions, k)`，`METHODS = [...]`
+- [x] 不修改 `Term_Project_Part_II_filtered_bench.py`
+- [x] 只依賴 `numpy`、`faiss` 與標準函式庫（避免 TA 環境裝不起來）
 - [ ] 在乾淨環境實測：`python Term_Project_Part_II_filtered_bench.py arxiv --queries 1000 --plugin <檔名>.py` 能跑完
-- [ ] `viol` = 0、`errors` = 0
-- [ ] 檔案內不含 API key 或本機絕對路徑
+- [x] `viol` = 0、`errors` = 0
+- [x] 檔案內不含 API key 或本機絕對路徑
 
 ## 影片（8 分）— 12/28
 
 - [ ] 10 分鐘 mp4，內容聚焦 D
-- [ ] 實際操作畫面：選類別 → 時間軸 → 代表作 → 縱向查詢 → 查詢檢視器（只有類別時間軸，沒有作者時間軸）
-- [ ] 說明 OpenAlex 的角色（引用證據、重要程度）。作者時間軸／同名作者**未實作，不放進影片**（[08](08-findings-limitations.md) L16）
+- [ ] 實際操作畫面：選類別 → 時間軸 → 代表作 → 縱向查詢 → 查詢檢視器；時間夠再加作者時間軸
+- [ ] 說明 OpenAlex 的角色（引用證據、重要程度、作者 ID）
 - [ ] 顯示實測查詢時間

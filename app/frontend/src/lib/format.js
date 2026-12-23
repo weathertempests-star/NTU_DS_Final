@@ -30,3 +30,8 @@ export function gap(ts, seedTs) {
 }
 export const topPct = (p) => Math.max(1, Math.round((1 - p) * 100))
 export const arxivUrl = (id) => `https://arxiv.org/abs/${id}`
+// 第一作者的姓（圖上的短標籤用）；「Smith, J.」與「J. Smith」都取 Smith
+export function firstAuthor(s) {
+  const first = detex(s).replace(/\s*\([^)]*\)/g, '').split(/,\s*|\s+and\s+/)[0].trim()
+  return first.split(/\s+/).at(-1) || '—'
+}

@@ -30,6 +30,7 @@ function leaf(field, cond, neg) {
     if (field === 'labels') {
       return { kind: 'label', neg, values: vals, text: pre + vals.join('／'), title: vals.map((v) => nameOf(v) || v).join('／') }
     }
+    if (field === 'authors') return { kind: 'author', neg, values: vals, text: `${pre}作者 ${vals.join('／')}` }
     if (field === 'rows') return { kind: 'other', neg, text: `${pre}指定的 ${vals.length} 篇` }
     return { kind: 'other', neg, text: `${pre}${field} = ${vals.join('／')}` }
   }
@@ -75,13 +76,14 @@ export function inferPurpose(query) {
   return null
 }
 
-const ORDER = { scope: 0, label: 1, time: 2, other: 3 }
+const ORDER = { scope: 0, label: 1, author: 1, time: 2, other: 3 }
 export const fmtMs =(ms) => (ms == null ? '' : Number(ms) < 100 ? `${Number(ms).toFixed(1)} ms` : `${Math.round(ms)} ms`)
 
 /**
  * QueryInfo → 白話句。
  * purpose：reps（代表論文）／before（前人研究）／after（後續研究）／search（文字搜尋）；缺少時推斷，推斷不出就用通用句。
  * context（都可省略）：{ shown: 實際列出的篇數, rankBy: 'importance'|'similarity',
+ *   authorName: 作者條件要顯示的姓名（filter 裡只有作者 ID）,
  *   importanceCoverage: 候選中有被引排名的比例（後端的 importance_coverage；0 時後端的重排退回相似度順序） }
  * 回傳 { purpose, tags, parts, text }；parts 是給元件逐段畫的片段：{ t } 文字、{ n } 數字、{ tags } 條件標籤。
  */
@@ -89,14 +91,15 @@ export function describeQuery(query, purpose = null, context = {}) {
   const ctx = context || {}
   const p = purpose || inferPurpose(query)
   let tags = describeFilter(query?.filter)
+  if (ctx.authorName) tags = tags.map((t) => (t.kind === 'author' ? { ...t, text: `作者 ${ctx.authorName}`, title: t.values.join('／') } : t))
   const eligible = query?.eligible ?? null
   const cap = (n) => (n == null ? null : eligible != null ? Math.min(n, eligible) : n)
   const parts = []
 
   if (p === 'before' || p === 'after') {
     // 縱向查詢：沒有類別條件 = 全 arXiv；有的話寫成「只看 cs.CL」，和範圍切換按鈕同一套用詞
-    if (!tags.some((t) => t.kind === 'label' && !t.neg)) tags = [{ kind: 'scope', text: '全 arXiv', title: '不限類別' }, ...tags]
-    else tags = tags.map((t) => (t.kind === 'label' && !t.neg ? { ...t, text: '只看 ' + t.text } : t))
+    if (!tags.some((t) => (t.kind === 'label' || t.kind === 'author') && !t.neg)) tags = [{ kind: 'scope', text: '全 arXiv', title: '不限類別' }, ...tags]
+    else tags = tags.map((t) => ((t.kind === 'label' || t.kind === 'author') && !t.neg ? { ...t, text: '只看 ' + t.text } : t))
     // 範圍放前、時間放後（後端送出的順序是時間在前）
     tags = tags.map((t, i) => [t, i]).sort((x, y) => (ORDER[x[0].kind] ?? 3) - (ORDER[y[0].kind] ?? 3) || x[1] - y[1]).map((x) => x[0])
     const k = cap(ctx.shown ?? query?.requested_k ?? query?.k)

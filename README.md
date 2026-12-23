@@ -1,8 +1,8 @@
 # 研究時間軸探索器（arXiv Filtered ANN）
 
-資料科學期末專案 Part II。在 2,138,591 篇 arXiv 論文標題向量上做 **filtered ANN**（帶篩選條件的近似最近鄰搜尋），並做成 Web 應用：
+資料科學期末專案。Part I（WANDS 商品搜尋）在 [part1/](part1/README.md)；以下是 Part II。在 2,138,591 篇 arXiv 論文標題向量上做 **filtered ANN**（帶篩選條件的近似最近鄰搜尋），並做成 Web 應用：
 
-- **時間軸**：選一個類別（如 `cs.CL`），看每年論文數、轉向程度與每年代表論文。
+- **時間軸**：選一個類別（如 `cs.CL`）或一位作者，看每年論文數、轉向程度與每年代表論文。
 - **縱向查詢**：點一篇論文，找出它的「前人研究」（更早、語意相近）與「後續研究」（更晚、語意相近）。
 - **引用證據與 AI 功能**（選用）：OpenAlex 引用資料；Claude API 的「AI 解析」（首頁查詢）、「AI 解讀」（年份轉向）、「AI 判讀關係」與「AI 草擬 related work」。介面用詞見 [docs/ui-glossary.md](docs/ui-glossary.md)。
 
@@ -193,6 +193,16 @@ python -m app.backend.openalex.crawler --label cs.CL --limit 500   # 先抓 500 
 
 不抓也能跑，只是不會顯示引用徽章。
 
+### （選用）建立作者索引
+
+作者搜尋、作者時間軸與「只看作者」範圍需要作者索引。來源是上一步抓下來的 OpenAlex 資料，不連網（全量約 3 分鐘，輸出 `app/data_cache/authors/`，約 90 MB）：
+
+```bash
+python -m app.backend.scripts.build_author_index
+```
+
+沒建時，畫面不會出現作者相關功能，其他功能照常。
+
 ---
 
 ## 7. 啟動後端
@@ -297,7 +307,7 @@ python -m app.backend.scripts.prepare_data Dataset/arxiv_small app/data_cache_sm
 python -m pytest app/backend -q
 ```
 
-預期結果：`284 passed, 1 skipped`（12/15）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
+預期結果：`327 passed, 1 skipped`（12/23）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
 
 > 沒有建小型資料時，大部分測試會被自動 skip，不算失敗。
 
@@ -314,10 +324,10 @@ npx playwright install chromium
 
 ```bash
 npx playwright test
-# 預期：7 passed
+# 預期：13 passed
 ```
 
-**真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。兩個測試把 12/15 demo 會點的路徑全部點過一次：
+**真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。前兩個測試把 demo 會點的路徑全部點過一次（另外兩個檢查論文搜尋與作者功能，不呼叫 LLM）：
 - 主路徑：cs.CL 的轉向解讀 → word2vec 縱向查詢 → AI 判讀關係 → related-work 草稿。
 - 「demo 快取」：首頁範例 chip、更多年份、建議起點卡片、*Attention Is All You Need* 種子。
 
@@ -352,7 +362,7 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000
 python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --threads 8 --plugin Term_Project_Part_II_my_method.py
 ```
 
-結果與分析見 [wiki/02](wiki/02-benchmark-a-b.md)、[wiki/03](wiki/03-method-c.md)。
+執行輸出與逐題結果在 [reports/evidence/](reports/evidence/README.md)。結果與分析見 [wiki/02](wiki/02-benchmark-a-b.md)、[wiki/03](wiki/03-method-c.md)。
 
 ---
 
@@ -391,7 +401,7 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 │   │   ├── data/           # 資料載入（向量、payload、索引）
 │   │   ├── openalex/       # OpenAlex 爬蟲與快取
 │   │   ├── llm/            # Claude API 與快取
-│   │   ├── scripts/        # prepare_data、make_subset、build_title_index、bench_router
+│   │   ├── scripts/        # prepare_data、make_subset、build_title_index、build_author_index、bench_router、eval_app
 │   │   ├── warmup.py       # demo 前暖機（python -m app.backend.warmup）
 │   │   └── tests/          # pytest
 │   ├── frontend/           # Vue 3 + Vite 前端（含 mock 與 Playwright 測試）
@@ -399,6 +409,7 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 ├── Dataset/                # 資料集（自行放入，不進 git）
 ├── Term_Project_Part_II_filtered_bench.py   # Part II benchmark harness
 ├── Term_Project_Part_II_my_method.py        # Part II C 方法
+├── part1/                  # Part I（WANDS）notebook 與結果
 ├── partc/                  # C 方法的分析與測試腳本
 ├── analysis/               # 資料集分析腳本
 ├── docs/contracts/         # 開發契約（資料格式、介面）

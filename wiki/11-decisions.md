@@ -39,6 +39,10 @@
 | 2026-12-14 | 查詢向量預設用「錨點質心」（前 20 篇標題命中的向量加權平均），裝了 sentence-transformers 才直接編碼 | 不增加必要套件；錨點與資料同一個向量空間 |
 | 2026-12-15 | 轉變詞可選「標題＋摘要」：詞彙以標題為錨，只在摘要出現的詞權重 0.5，摘要另有停用詞；預設維持標題，切換鈕在時間軸圖卡 | 不錨定時摘要套話（achieves、baselines）大量進榜，權重 1.0 時 accuracy、experiments 仍會出現。預設不變，因為 `/llm/shift` 的離線快取鍵含 terms。摘要向量（需 torch、GPU 時間、額外 1.6–3.2 GB）留到之後 |
 | 2026-12-14 | app 的 filtered ANN 用 PCA 96 維壓縮掃描（`engine/router.py`），不用 Part C 的 PQ fast-scan；既有端點預設仍是 exact | Windows 的 faiss wheel 沒有 AVX2，fast-scan 比 exact 慢；PCA 版 recall@10 ≥ 0.996、寬 filter 快 1.7–3.3 倍。縱向與代表作維持 recall = 1 |
+| 2026-12-23 | C 的壓縮碼改為建索引時自動選擇（`codec="auto"`）：4-bit PQ fast-scan 或 512 位元符號碼，各試掃一次取較快的 | faiss 沒有 AVX2 時 fast-scan 每列 228–293 ns，符號碼只要 14–16 ns；助教的機器不一定有 AVX2，兩種都要能跑得快 |
+| 2026-12-23 | Part I 的 C 用「類別當 inverted list、list 內依評分排序」 | 條件只剩幾百件商品，全部計分就是 recall 1，也比取候選再過濾快 |
+| 2026-12-23 | 作者功能改用本機 OpenAlex 資料建索引，不在查詢時呼叫 OpenAlex | 全量資料已抓完；離線可用、約 1 ms、沒有費用 |
+| 2026-12-23 | 前端改版：清單、時間圖、摘要三者連動；論文標題用襯線體；顏色只表示意義 | 參考 Connected Papers、Litmaps、OpenAlex、Semantic Scholar，見 [design-references](../docs/design-references.md) |
 
 ## 尚待決定
 
@@ -47,6 +51,6 @@
 | C 的 exact 門檻 T、post-filter 係數 c | 見 [03](03-method-c.md) 的參數表 | 跑完參數掃描後 |
 | 代表作候選數 N | 預設 20 | 看 OpenAlex 覆蓋率後 |
 | arXiv → OpenAlex 的比對順序 | 見 [05](05-openalex.md) | 做完 1,000 篇覆蓋率實測後 |
-| 簡報 Demo 的實體與種子 | 已定（12/13）：`cs.CL`（2015、2019–2020、2013 → word2vec 種子）為主線，`cs.CV` 為第二例，*Attention Is All You Need* 為備用種子。作者時間軸未實作，不展示 | — |
+| 簡報 Demo 的實體與種子 | 已定（12/13）：`cs.CL`（2015、2019–2020、2013 → word2vec 種子）為主線，`cs.CV` 為第二例，*Attention Is All You Need* 為備用種子。12/23 起作者時間軸已完成，影片可加入 | — |
 | D1：12/28 報告的轉向指標 | A：維持倍數（**建議**），B 只當補充欄位並寫進限制。B：改用扣雜訊差距 | 12/28 報告定稿前。依據見 [評估報告](../reports/2026-12-11-shift-metric-evaluation.md)：只看 p 時，B 的前 3 名是 23–84 篇的早年；加上「當年 ≥ 200 篇」後仍漏掉 transformer 轉向，cs.CL 的時期條會失去 2019–22 |
 | 等量抽樣的倍數 | 每年抽同樣篇數再做排列檢定，讓倍數可以跨年比較 | 12/28 之後，視時間 |

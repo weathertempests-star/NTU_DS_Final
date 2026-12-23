@@ -1,0 +1,36 @@
+Dataset\arxiv: 2,138,591 payloads, 1000 tests loaded
+vectors (2138591, 384) loaded in 12.1s
+built 'Exact' in 0.00s
+Loading cached HNSW hnsw_cosine_M32_efc80_n2138591.faiss
+built 'HNSW post-filter (cand=100)' in 5.36s
+  [FilterRouter(auto,ex<=1024)] scan cost ns/row: pq=228.4, bin=16.3 -> bin
+  [FilterRouter(auto,ex<=1024)] build 15.6s
+built 'FilterRouter(auto,ex<=1024)' in 15.58s
+  100/1000 queries  (9s)
+  200/1000 queries  (18s)
+  300/1000 queries  (26s)
+  400/1000 queries  (36s)
+  500/1000 queries  (43s)
+  600/1000 queries  (50s)
+  700/1000 queries  (59s)
+  800/1000 queries  (68s)
+  900/1000 queries  (75s)
+  1000/1000 queries  (82s)
+
+== Summary: 1000 queries, k=10, metric=cosine ==
+method                                  recall@k  vs exact   mean ms   p50 ms   p95 ms      QPS  incompl   viol  invalid  errors  build s
+-----------------------------------------------------------------------------------------------------------------------------------------
+Exact                                     1.0000    1.0000    67.033   13.480  312.831     14.9    0.000      0        0       0      0.0
+HNSW post-filter (cand=100)               0.3250    0.3250     5.697    5.139    9.236    175.5    0.694      0        0       0      5.4
+FilterRouter(auto,ex<=1024)               0.9981    0.9981     2.330    1.185    7.477    429.1    0.000      0        0       0     15.6
+
+== Recall@k / mean ms by number of eligible rows ==
+method                                                   0                1-1k              1k-10k            10k-100k               >100k
+(queries)                                                0                 364                 132                 168                 336
+Exact                                                    -        1.000 / 6.17        1.000 / 9.70       1.000 / 26.31      1.000 / 175.86
+HNSW post-filter (cand=100)                              -        0.000 / 4.70        0.029 / 4.63        0.086 / 4.89        0.913 / 7.59
+FilterRouter(auto,ex<=1024)                              -        1.000 / 0.13        0.997 / 1.06        0.993 / 1.47        0.999 / 5.64
+
+Exact vs closest_ids agreement: 1.0000
+
+Per-query results written to reports/evidence/part2_abc_q0-999.csv

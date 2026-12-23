@@ -42,6 +42,13 @@ def prewarm() -> None:
         from app.backend.openalex import store as oa
         oa.warm()
         steps.append("openalex snapshot")
+        try:
+            from app.backend.data.authors import AuthorIndexMissing, get_author_index
+            get_author_index(store)
+            steps.append("author index")
+        except AuthorIndexMissing:
+            log.warning("prewarm: 作者索引不存在，作者搜尋與作者時間軸會回 503；"
+                        "請執行 python -m app.backend.scripts.build_author_index")
     except Exception as e:      # 預熱只是加速，失敗時請求會照常載入
         log.warning("prewarm failed after %s: %r", steps, e)
         return

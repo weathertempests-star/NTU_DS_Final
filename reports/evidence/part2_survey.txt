@@ -1,0 +1,37 @@
+Dataset\arxiv: 2,138,591 payloads, 1000 tests loaded
+
+== Condition shapes over 1000 tests ==
+   338  and[labels:match.value]
+   335  and[submitter:match.value]
+   327  and[update_date_ts:range.gt/lt]
+
+Example condition: {"and": [{"labels": {"match": {"value": "econ.EM"}}}]}
+
+== Payload fields (first 5,000 rows) ==
+  id                       {'float': 5000}  distinct values: 2,138,587
+  submitter                {'str': 5000}  distinct values: 437,775
+  authors                  {'str': 5000}  distinct values: 1,642,442
+  title                    {'str': 5000}  distinct values: 2,134,803
+  comments                 {'str': 4429, 'NoneType': 571}  distinct values: 1,021,322
+  journal-ref              {'str': 2741, 'NoneType': 2259}  distinct values: 770,380
+  doi                      {'str': 3210, 'NoneType': 1790}  distinct values: 1,072,359
+  report-no                {'str': 430, 'NoneType': 4570}  distinct values: 167,982
+  categories               {'str': 5000}  distinct values: 73,354
+  license                  {'NoneType': 4657, 'str': 343}  distinct values: 9
+  abstract                 {'str': 5000}  distinct values: 2,136,895
+  versions                 {'list[dict]': 5000}  distinct values: 0
+  update_date              {'str': 5000}  distinct values: 4,628
+  authors_parsed           {'list[list]': 5000}  distinct values: 0
+  update_date_ts           {'int': 5000}  distinct values: 4,628  (numeric column)
+  labels                   {'list[str]': 5000}  distinct values: 176
+
+== Eligible rows per test (N = 2,138,591) ==
+  p0             26
+  p10            30
+  p25            45
+  p50        11,057
+  p75       431,839
+  p90       709,131
+  p100    1,031,665
+  empty filters: 0,  fewer than k=10: 0
+  tests with closest_ids: 1000/1000

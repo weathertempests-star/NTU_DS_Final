@@ -25,16 +25,25 @@ def _all():
         # 排第一個的方法緊接在 Exact／B 之後，OpenBLAS 執行緒還在 spin，時間會偏慢；
         # 放一個與 default 相同的「墊檔」吸收這個順序效應，比較時忽略它。
         FilterRouter(name="spacer(ignore)"),
-        FilterRouter(name="default"),                              # = 交件檔：pq128, R=512, ex<=1024
-        FilterRouter(name="pq96-R1024", pq_m=96, rerank=1024),
-        FilterRouter(name="pq96-R512", pq_m=96, rerank=512),
-        FilterRouter(name="pq128-R256", pq_m=128, rerank=256),
-        FilterRouter(name="pq128-R1024", pq_m=128, rerank=1024),
-        FilterRouter(name="pq192-R256", pq_m=192, rerank=256),
-        FilterRouter(name="t-ex256", exact_below=256),
-        FilterRouter(name="t-ex4k", exact_below=4096),
-        FilterRouter(name="t-ch16k", chunk=16_384),
+        FilterRouter(name="default"),                              # = 交件檔：codec="auto"（依機器選 pq128 或 bin512）
+        FilterRouter(name="pq96-R1024", codec="pq", pq_m=96, rerank=1024),
+        FilterRouter(name="pq96-R512", codec="pq", pq_m=96, rerank=512),
+        FilterRouter(name="pq128-R256", codec="pq", pq_m=128, rerank=256),
+        FilterRouter(name="pq128-R1024", codec="pq", pq_m=128, rerank=1024),
+        FilterRouter(name="pq192-R256", codec="pq", pq_m=192, rerank=256),
+        FilterRouter(name="t-ex256", codec="pq", exact_below=256),
+        FilterRouter(name="t-ex4k", codec="pq", exact_below=4096),
+        FilterRouter(name="t-ch16k", codec="pq", chunk=16_384),
         FilterRouter(name="ref-sq8-R32", codec="sq8", rerank=32),
+        # 二元碼（不需要 AVX2）：位元數 x 精排深度；faiss 沒有 SIMD 時 codec="auto" 會選這一組
+        FilterRouter(name="bin256-R512", codec="bin", bin_bits=256, bin_rerank=512),
+        FilterRouter(name="bin256-R1024", codec="bin", bin_bits=256, bin_rerank=1024),
+        FilterRouter(name="bin256-R2048", codec="bin", bin_bits=256, bin_rerank=2048),
+        FilterRouter(name="bin512-R256", codec="bin", bin_bits=512, bin_rerank=256),
+        FilterRouter(name="bin512-R512", codec="bin", bin_bits=512, bin_rerank=512),
+        FilterRouter(name="bin512-R1024", codec="bin", bin_bits=512, bin_rerank=1024),
+        FilterRouter(name="bin512-R2048", codec="bin", bin_bits=512, bin_rerank=2048),
+        FilterRouter(name="bin768-R1024", codec="bin", bin_bits=768, bin_rerank=1024),
     ]
 
 

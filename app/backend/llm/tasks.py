@@ -317,6 +317,11 @@ Style: terse, like slide bullets. Each point is a short noun phrase or clause th
 not a full sentence. No filler such as "researchers", "this year", "papers show" or "increasingly".
 Keep names of models, methods and datasets in their original English form."""
 
+# 作者時間軸用同一張轉變卡，只換掉「類別」的說法；類別的 prompt 與快取鍵完全不變
+SHIFT_SYSTEM_AUTHOR = SHIFT_SYSTEM.replace(
+    "how the research focus of one arXiv\ncategory changed", "how the research focus of one\nauthor changed").replace(
+    "representative papers, not the whole\nfield", "representative papers, not all of the\nauthor's work")
+
 
 def _mode_year(store, rows: list[int]) -> int | None:
     years = [datetime.fromtimestamp(int(store.v1_ts[r]), tz=timezone.utc).year
@@ -367,7 +372,9 @@ def _shift_summary(card: dict, prev_year: int, year: int, lang: str) -> str:
 
 
 def shift_task(store, entity_id: str, year: int, prev_rows: list[int], rows: list[int],
-               prev_year: int | None = None, lang: str = "zh-TW", terms: dict | None = None) -> Task:
+               prev_year: int | None = None, lang: str = "zh-TW", terms: dict | None = None,
+               author: str | None = None) -> Task:
+    """author 有給時（作者姓名）解讀的是作者；entity_id 為作者 ID。"""
     prev_rows = unique_rows(prev_rows)
     rows = [r for r in unique_rows(rows) if r not in set(prev_rows)]
     if prev_year is None:
@@ -380,7 +387,8 @@ def shift_task(store, entity_id: str, year: int, prev_rows: list[int], rows: lis
     hint = _LEN_HINT[lang]
     earlier = "\n".join(paper_block(i, p) for i, p in enumerate(papers[:a], 1))
     later = "\n".join(paper_block(i, p) for i, p in enumerate(papers[a:], a + 1))
-    user = (f"Category: {entity_id}\n\nEarlier year {prev_year} (papers 1..{a}):\n{earlier}\n\n"
+    who = f"Author: {author}" if author else f"Category: {entity_id}"
+    user = (f"{who}\n\nEarlier year {prev_year} (papers 1..{a}):\n{earlier}\n\n"
             f"Later year {year} (papers {a + 1}..{n}):\n{later}\n\n"
             + _terms_hint(terms, prev_year, year)
             + f"Fill the JSON fields in {LANG_NAMES[lang]}:\n"
@@ -450,14 +458,15 @@ def shift_task(store, entity_id: str, year: int, prev_rows: list[int], rows: lis
     return Task(endpoint="shift",
                 cache_input={"v": SHIFT_PROMPT_VERSION, "entity_id": entity_id, "year": year,
                              "prev_year": prev_year, "prev_rows": prev_rows, "rows": rows, "lang": lang,
-                             "terms": terms},
-                system=SHIFT_SYSTEM, user=user, schema=SHIFT_SCHEMA, model=ShiftOut,
+                             "terms": terms, **({"entity_type": "author"} if author else {})},
+                system=SHIFT_SYSTEM_AUTHOR if author else SHIFT_SYSTEM, user=user, schema=SHIFT_SCHEMA, model=ShiftOut,
                 validate=validate, effort="medium", max_tokens=8000)
 
 
 def shift(service: LLMService, store, entity_id: str, year: int, prev_rows: list[int], rows: list[int],
-          prev_year: int | None = None, lang: str = "zh-TW", terms: dict | None = None) -> dict:
-    result, source = service.run(shift_task(store, entity_id, year, prev_rows, rows, prev_year, lang, terms))
+          prev_year: int | None = None, lang: str = "zh-TW", terms: dict | None = None,
+          author: str | None = None) -> dict:
+    result, source = service.run(shift_task(store, entity_id, year, prev_rows, rows, prev_year, lang, terms, author))
     return {**result, "model": service.model, "source": source}
 
 

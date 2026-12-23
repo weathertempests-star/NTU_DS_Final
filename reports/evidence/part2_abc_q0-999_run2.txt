@@ -1,0 +1,36 @@
+Dataset\arxiv: 2,138,591 payloads, 1000 tests loaded
+vectors (2138591, 384) loaded in 10.1s
+built 'Exact' in 0.00s
+Loading cached HNSW hnsw_cosine_M32_efc80_n2138591.faiss
+built 'HNSW post-filter (cand=100)' in 6.04s
+  [FilterRouter(auto,ex<=1024)] scan cost ns/row: pq=384.7, bin=30.2 -> bin
+  [FilterRouter(auto,ex<=1024)] build 43.3s
+built 'FilterRouter(auto,ex<=1024)' in 43.35s
+  100/1000 queries  (16s)
+  200/1000 queries  (33s)
+  300/1000 queries  (49s)
+  400/1000 queries  (67s)
+  500/1000 queries  (80s)
+  600/1000 queries  (94s)
+  700/1000 queries  (111s)
+  800/1000 queries  (128s)
+  900/1000 queries  (142s)
+  1000/1000 queries  (155s)
+
+== Summary: 1000 queries, k=10, metric=cosine ==
+method                                  recall@k  vs exact   mean ms   p50 ms   p95 ms      QPS  incompl   viol  invalid  errors  build s
+-----------------------------------------------------------------------------------------------------------------------------------------
+Exact                                     1.0000    1.0000   127.523   22.912  503.091      7.8    0.000      0        0       0      0.0
+HNSW post-filter (cand=100)               0.3250    0.3250    10.401    8.891   17.510     96.1    0.694      0        0       0      6.0
+FilterRouter(auto,ex<=1024)               0.9981    0.9981     4.470    2.085   15.603    223.7    0.000      0        0       0     43.3
+
+== Recall@k / mean ms by number of eligible rows ==
+method                                                   0                1-1k              1k-10k            10k-100k               >100k
+(queries)                                                0                 364                 132                 168                 336
+Exact                                                    -       1.000 / 11.78       1.000 / 16.78       1.000 / 41.76      1.000 / 339.30
+HNSW post-filter (cand=100)                              -        0.000 / 8.22        0.029 / 8.29        0.086 / 8.51       0.913 / 14.54
+FilterRouter(auto,ex<=1024)                              -        1.000 / 0.20        0.997 / 1.81        0.993 / 2.46       0.999 / 11.14
+
+Exact vs closest_ids agreement: 1.0000
+
+Per-query results written to reports/evidence/part2_abc_q0-999_run2.csv

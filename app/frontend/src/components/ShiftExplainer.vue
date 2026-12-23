@@ -49,7 +49,7 @@ const ca = mean(A), cb = mean(B)
   </div>
 </template>
 <style scoped>
-.explainer { margin-top:12px; border:1px solid var(--line-strong); border-radius:10px; padding:14px 16px; background:var(--surface-2) }
+.explainer { margin-top:12px; border:1px solid var(--line-strong); border-radius:var(--radius); padding:14px 16px; background:var(--surface-2) }
 .x { width:28px; height:28px; font-size:16px }
 .ex-body { display:flex; gap:18px; align-items:center; flex-wrap:wrap; margin-top:6px }
 .ex-fig { width:240px; flex:none; height:auto }
@@ -68,5 +68,5 @@ const ca = mean(A), cb = mean(B)
 .sw.moderate { opacity:.6 }
 .sw.stable { opacity:.3 }
 .tri { color:var(--series-shift); font-size:11px }
-.limit { margin:10px 0 6px; padding:8px 10px; border-radius:8px; background:var(--ai-soft); border:1px solid var(--ai-line); font-size:13.5px; color:var(--ink) }
+.limit { margin:10px 0 6px; padding:8px 10px; border-radius:var(--radius-sm); background:var(--ai-soft); border:1px solid var(--ai-line); font-size:13.5px; color:var(--ink) }
 </style>

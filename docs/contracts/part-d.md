@@ -240,3 +240,27 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
   - 12/15 用詞依據切換：`text-mode`、`text-title`、`text-abs`、`text-note`；加入摘要後才出現的詞有 class `from-abs`。
   - 12/13 移除資料來源註記後，`coverage-chip`、`enrich-note`、`rank-coverage` 已不存在（`/openalex/coverage` 端點保留，前端不再呼叫）。介面用詞見 `docs/ui-glossary.md`。
 - `vite.config.js` 的代理目標可用 `API_TARGET` 改；兩份 playwright 設定的 webServer 指令都加了 `--bypass-lock`。
+
+## 作者與介面改版增補（2026-12-23）
+
+### 作者索引（`data/authors.py`、`scripts/build_author_index.py`）
+
+- 來源是本機的 OpenAlex 表（`works.authors_json`），不連網。作者以 OpenAlex 作者 ID 區分（`A` + 數字），只收在本資料集有兩篇以上的作者。
+- 全量：683,618 位作者、約 3 分鐘、90 MB，放在 `<DATA_CACHE_DIR>/authors/`。資料筆數不符時視為沒有索引。
+- 沒有索引時，下列端點與 `scope=author` 回 503；其他功能不受影響，前端不顯示作者相關項目。
+
+| 端點 | 回傳 |
+|---|---|
+| `GET /authors?q=&limit=8` | `[{id, name, count, first_year, last_year, labels}]`；每個詞都要是姓名中某個詞的開頭，不分順序與重音符號；依完整相符、篇數排序；`limit` 上限 20 |
+| `GET /authors/{id}` | 同上的單一物件；沒有這位作者回 404 |
+| `GET /papers/{row}/authors` | `[{id, name, count}]`，依列名順序；只有一篇的作者 `id = null` |
+
+### 既有端點的變動
+
+- `/timeline`、`/timeline/representatives`、`/timeline/compare`：`entity_type` 接受 `author`，`entity_id` 為作者 ID。
+  - `entity` 多 `label`（類別代碼或作者姓名）與 `compare_min_papers`；作者另有 `author`（同 `/authors/{id}`）。
+  - 作者的門檻：每年 5 篇才計算轉向程度、每段 10 篇才能比較（類別分別是 20、20）。
+- `/vertical`：`scope` 接受 `author`，`scope_value` 為作者 ID；回應的 `scope` 多 `author`。
+- filter 多一個欄位：`{"authors": {"match": {"value": "A5086198262"}}}`。
+- `/llm/shift`：可帶 `entity_type`（預設 `category`，快取鍵不變）；作者用另一份提示，不影響既有快取。
+- `/search`：拼字更正後的文字才送去編碼。原本裝了 sentence-transformers 時會直接編碼拼錯的字，「atention」因此找不到 *Attention Is All You Need*。

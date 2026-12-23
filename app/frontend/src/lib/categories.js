@@ -13,7 +13,7 @@ export const NAMES = {
   'cs.GT': '賽局理論', 'cs.PL': '程式語言', 'cs.SD': '聲音', 'cs.MA': '多代理人系統', 'cs.GR': '電腦圖學',
   'cs.DM': '離散數學', 'cs.CG': '計算幾何', 'cs.NA': '數值分析', 'cs.MM': '多媒體', 'cs.AR': '硬體架構',
   'stat.ML': '機器學習（統計）', 'stat.ME': '統計方法', 'stat.AP': '應用統計', 'stat.TH': '統計理論', 'stat.CO': '統計計算',
-  'math.OC': '最佳化與控制', 'math.PR': '機率', 'math.ST': '統計理論', 'math.CO': '組合數學', 'math.NA': '數值分析',
+  'math.OC': '最佳化與控制', 'math.PR': '機率', 'math.ST': '統計理論', 'math.CA': '古典分析與常微分方程', 'math.CO': '組合數學', 'math.NA': '數值分析',
   'math.AP': '偏微分方程分析', 'math.AG': '代數幾何', 'math.DG': '微分幾何', 'math.NT': '數論', 'math.MP': '數學物理',
   'math-ph': '數學物理', 'math.IT': '資訊理論', 'math.DS': '動力系統', 'math.FA': '泛函分析', 'math.GT': '幾何拓樸',
   'hep-ph': '高能物理：現象學', 'hep-th': '高能物理：理論', 'hep-ex': '高能物理：實驗', 'hep-lat': '高能物理：晶格',
@@ -31,6 +31,34 @@ export function groupOf(label) {
   const g = GROUPS.find(([p]) => label === p || label.startsWith(p + '.') || label.startsWith(p + '-'))
   return g ? g[1] : '其他'
 }
+// 編輯距離（相鄰對調算 1 次）：類別代碼或名稱拼錯時的後備比對
+function lev(a, b) {
+  const m = a.length, n = b.length
+  if (Math.abs(m - n) > 2) return 3
+  let p2 = null, p = Array.from({ length: n + 1 }, (_, j) => j)
+  for (let i = 1; i <= m; i++) {
+    const c = [i]
+    for (let j = 1; j <= n; j++) {
+      let v = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (p2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1)
+      c.push(v)
+    }
+    p2 = p; p = c
+  }
+  return p[n]
+}
+// 類別建議：先找代碼或名稱包含輸入的；都沒有時改用編輯距離找拼法相近的（fuzzy = true）。term 需為小寫、已去空白
+export function matchCategories(all, term) {
+  if (!term) return { list: [], fuzzy: false }
+  const exact = all.filter((c) => c.label.toLowerCase().includes(term) || nameOf(c.label).toLowerCase().includes(term)).slice(0, 6)
+  if (exact.length || term.length < 3) return { list: exact, fuzzy: false }
+  const max = term.length <= 5 ? 1 : 2
+  const scored = all.map((c) => {
+    const name = nameOf(c.label).toLowerCase()
+    return [c, Math.min(...[c.label.toLowerCase(), name, ...name.split(/[\s、,／/]+/)].filter(Boolean).map((k) => lev(term, k)))]
+  }).filter(([, d]) => d <= max).sort((a, b) => a[1] - b[1] || b[0].count - a[0].count)
+  return { list: scored.slice(0, 4).map(([c]) => c), fuzzy: scored.length > 0 }
+}
 // 首頁的建議起點。
 // year：卡片直接帶到的年份，hint 要和那一年 /timeline 的用詞變化（shift.terms.up）一致。
 // 不能交給時間軸的預設（倍數最大的完整年份）：stat.ML 的最大倍數是 2021 年（23.98×），
@@ -42,3 +70,5 @@ export const FEATURED = [
   { label: 'cs.LG', year: 2017, hint: '2017：轉向生成對抗網路與深度學習' },
   { label: 'stat.ML', year: 2017, hint: '2017：轉向深度神經網路與對抗式方法' },
 ]
+// 首頁的作者起點（作者 ID）；索引裡沒有的會自動略過。選不同領域、活躍年份夠長的作者
+export const FEATURED_AUTHORS = ['A5086198262', 'A5046006076', 'A5032512426', 'A5066728260']

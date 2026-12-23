@@ -41,7 +41,7 @@ const tip = (n) => props.titles[rows.value[n - 1]] ?? `引用 ${n}`
 .shift-card { margin-top:8px }
 .sc-head { font-size:17px; font-weight:800; line-height:1.4; margin:2px 0 12px; text-wrap:balance }
 .sc-cols { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; align-items:stretch }
-.sc-side { border:1px solid var(--line); border-radius:10px; padding:9px 12px 10px; background:var(--surface-2) }
+.sc-side { border:1px solid var(--line); border-radius:var(--radius); padding:9px 12px 10px; background:var(--surface-2) }
 .sc-side.after { border-color:var(--accent-line); background:var(--accent-soft) }
 .sc-side.after .cite:not(:hover):not(.on) { background:var(--surface) }
 .sc-yr { display:flex; align-items:baseline; gap:6px; font-size:12px; color:var(--mute); margin-bottom:4px }
