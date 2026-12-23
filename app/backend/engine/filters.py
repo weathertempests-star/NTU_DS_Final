@@ -4,11 +4,12 @@
     {"and": [
       {"labels": {"match": {"value": "cs.CL"}}},            # 也接受 {"any": [...]}（任一類別）
       {"v1_ts": {"range": {"gt": 1402426697, "lt": 1500000000}}},
+      {"authors": {"match": {"value": "A5075009432"}}},     # OpenAlex 作者 ID；需先建作者索引
       {"rows": {"match": {"any": [1, 2, 3]}}}
     ]}
 
 支援欄位：labels（keyword，用 CSR posting list）、v1_ts／update_date_ts（數值，gt/gte/lt/lte，
-用預先排序的 argsort + searchsorted）、rows（明列的 row 集合）。數值缺值（−1）不符合任何範圍。
+用預先排序的 argsort + searchsorted）、authors（作者索引的 posting list）、rows（明列的 row 集合）。數值缺值（−1）不符合任何範圍。
 不認得的欄位或運算子一律 raise ValueError。
 
 求值方式：每個條件先估計筆數（posting 長度、searchsorted 區間長度、rows 長度都是 O(log N) 以內），
@@ -134,6 +135,12 @@ def _parse_condition(store, field: str, spec) -> list:
             rows = np.unique(np.concatenate(parts)) if parts else np.empty(0, dtype=np.int32)
             return [_SetCond(rows)]
         raise ValueError(f"unknown labels.match operator {op!r}")
+
+    if field == "authors":
+        if kind != "match" or not isinstance(body, dict) or set(body) != {"value"} or not isinstance(body["value"], str):
+            raise ValueError("authors supports only match.value with an author id")
+        from app.backend.data.authors import get_author_index
+        return [_SetCond(get_author_index(store).rows_of(body["value"]))]
 
     if field in NUMERIC_FIELDS:
         if kind != "range":

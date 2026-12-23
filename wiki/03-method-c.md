@@ -85,7 +85,7 @@ D 的時間軸與縱向查詢也是「keyword + range」filter，只是欄位不
 
 app 實際接上的 filtered ANN 見 [13](13-search-filtered-ann.md)：Part C 的 4-bit PQ fast-scan 需要 AVX2 版 faiss，
 Windows 的 pip faiss-cpu 1.16.1 是 generic 版本（`faiss.get_compile_options()` 為空），fast-scan 每列約 200 ns，
-反而比精確計算慢；所以 app 改用「pre-filter ＋ PCA 96 維壓縮掃描 ＋ 原始向量精排」，只依賴 numpy。
+反而比精確計算慢。交件檔 12/23 起會自動改用二元碼（見下方）；app 則 改用「pre-filter ＋ PCA 96 維壓縮掃描 ＋ 原始向量精排」，只依賴 numpy。
 
 ## 實作結果（2026-12-10）
 
@@ -105,3 +105,24 @@ Windows 的 pip faiss-cpu 1.16.1 是 generic 版本（`faiss.get_compile_options
 - filter 結果與 harness 在 500 題真實測試與 804 個邊界案例上完全一致（`partc/check_filter.py`）。
 - 建置 7.3 秒，額外記憶體約 0.45 GB，搜尋單執行緒。
 - 開發紀錄與參數掃描指令：`partc/NOTES.md`、`docs/dispatch/batch1/WP-C.md`。
+
+## 沒有 AVX2 時的壓縮碼（2026-12-23）
+
+助教的機器不一定有 AVX2 版 faiss，所以交件檔預設 `codec="auto"`：建索引時各試掃一次，選較快的壓縮碼。
+
+| 壓縮碼 | 做法 | 每列時間（有 AVX2 / 沒有 AVX2） | 精排名次 |
+|---|---|---|---|
+| `pq` | 4-bit PQ fast-scan，每筆 64 bytes | 2–4 ns / 約 230 ns | 512 |
+| `bin` | 隨機正交投影到 512 維取正負號，每筆 64 bytes，用 Hamming 距離 | 未量 / 約 16 ns | 1,024 |
+
+Windows 筆電（i7-13620H、32 GB、faiss-cpu 1.16.1）的全量結果見 [02](02-benchmark-a-b.md)。位元數與精排名次的取捨（同一次執行，毫秒只能互相比較）：
+
+| 變體（二元碼位元數、精排名次） | Recall@10 | 平均 ms | 1k–10k | 10k–100k | >100k |
+|---|---:|---:|---:|---:|---:|
+| bin256、R=2048 | 0.9910 | 3.85 | 0.992 | 0.969 | 0.992 |
+| bin512、R=512 | 0.9942 | 3.41 | 0.987 | 0.983 | 0.996 |
+| **bin512、R=1024（交件設定）** | **0.9981** | **4.23** | 0.997 | 0.993 | 0.999 |
+| bin512、R=2048 | 0.9992 | 4.88 | 1.000 | 0.996 | 0.999 |
+| bin768、R=1024 | 0.9991 | 6.00 | 1.000 | 0.998 | 0.999 |
+
+圖：[part2_recall_latency.png](../reports/evidence/part2_recall_latency.png)。R 加到 2,048 只多 0.0011 的 recall，時間多 15%，所以維持 1,024。

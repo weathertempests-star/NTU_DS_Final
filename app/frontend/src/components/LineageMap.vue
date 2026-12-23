@@ -30,7 +30,7 @@ const yearOf = (p) => String(p.v1 || '').slice(0, 4)
 const reason = (p) => props.rel[p.row]?.reason || ''
 </script>
 <template>
-  <section class="card lm" data-testid="lineage" aria-label="脈絡圖">
+  <section class="panel lm" data-testid="lineage" aria-label="脈絡圖">
     <div class="spread lm-top">
       <div>
         <h3>脈絡圖</h3>
@@ -82,16 +82,16 @@ const reason = (p) => props.rel[p.row]?.reason || ''
 .lm-h i { width:9px; height:9px; border-radius:3px; background:var(--c); flex:none }
 .lm-h .num { color:var(--mute); font-weight:400 }
 .lm-arrow { display:grid; place-items:center; color:var(--mute) }
-.lm-seed { border:1.5px solid var(--accent); background:var(--accent-soft); border-radius:10px; padding:10px 12px; text-align:center }
+.lm-seed { border:1.5px solid var(--accent); background:var(--accent-soft); border-radius:var(--radius); padding:10px 12px; text-align:center }
 .lm-seed .eyebrow { color:var(--accent) }
 .lm-seed .lm-t { font-weight:700; -webkit-line-clamp:3 }
 .lm-seed .lm-m { justify-content:center }
-.lm-node { display:block; width:100%; text-align:left; font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--c); border-radius:8px; padding:6px 10px; cursor:pointer; transition:border-color .12s,background .12s }
+.lm-node { display:block; width:100%; text-align:left; font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--c); border-radius:var(--radius-sm); padding:6px 10px; cursor:pointer; transition:border-color .12s,background .12s }
 .lm-node:hover, .lm-node.hot { border-color:var(--c); background:color-mix(in srgb,var(--c) 9%,var(--surface)) }
 .lm-t { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:1.4 }
 .lm-m { display:flex; gap:8px; align-items:center; font-size:11.5px; color:var(--mute); margin-top:2px }
 .lm-ev { color:var(--good); font-weight:600 }
-.lm-empty { font-size:12.5px; color:var(--mute); padding:8px 10px; border:1px dashed var(--line-strong); border-radius:8px }
+.lm-empty { font-size:12.5px; color:var(--mute); padding:8px 10px; border:1px dashed var(--line-strong); border-radius:var(--radius-sm) }
 .lm-same { margin-top:14px; padding-top:12px; border-top:1px dashed var(--line) }
 .lm-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:6px }
 @media (max-width:760px) {

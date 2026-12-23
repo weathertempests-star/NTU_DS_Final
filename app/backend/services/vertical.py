@@ -2,7 +2,8 @@
 
 - 前人研究（before）：`v1_ts < 種子`；後續發展（after）：`v1_ts > 種子`。
   與種子同一秒投稿的論文兩欄都不出現（嚴格不等式），種子本身也因此不會被查到。
-- 範圍：`all` 只篩時間；`category` 再加一個類別條件，類別取 `scope_value`，未給時用種子的第一個 label。
+- 範圍：`all` 只篩時間；`category` 再加一個類別條件，類別取 `scope_value`，未給時用種子的第一個 label；
+  `author` 再加一個作者條件，`scope_value` 必須是 OpenAlex 作者 ID（作者索引見 data/authors.py）。
 - 計算路線（query.path）：
   - `joint`（引擎是 ExactEngine 時）：先套範圍（全部或類別的 posting），對這些列「只算一次」與種子的
     內積，再依 v1_ts 分成前、後兩組，各取前 MAX_CANDIDATES 名（排序規則、分數與 ExactEngine 完全相同）。
@@ -32,7 +33,7 @@ from typing import Callable
 import numpy as np
 
 MAX_CANDIDATES = 400          # 單次向引擎要的候選數上限
-SCOPES = ("all", "category")
+SCOPES = ("all", "category", "author")
 
 # 去重原因（回傳在 dropped[].reason）
 DROP_SEED = "seed"
@@ -100,20 +101,22 @@ def _evidence(seed_row: int, rows: list[int]) -> dict[int, dict]:
 
 # ---- filter ----
 
-def build_filter(direction: str, t0: int, category: str | None) -> dict:
+def build_filter(direction: str, t0: int, category: str | None, author: str | None = None) -> dict:
     """送給引擎的 filter（Qdrant 風格）。direction 是 "before"（lt）或 "after"（gt）。"""
     op = {"before": "lt", "after": "gt"}[direction]
     conds: list[dict] = [{"v1_ts": {"range": {op: int(t0)}}}]
     if category is not None:
         conds.append({"labels": {"match": {"value": category}}})
+    if author is not None:
+        conds.append({"authors": {"match": {"value": author}}})
     return {"and": conds}
 
 
 def resolve_category(store, seed_row: int, scope: str, scope_value: str | None) -> str | None:
-    """範圍 → 類別；`all` 回 None。未知類別或種子沒有 label 時 raise ValueError。"""
+    """範圍 → 類別；`all`、`author` 回 None。未知類別或種子沒有 label 時 raise ValueError。"""
     if scope not in SCOPES:
         raise ValueError(f"unknown scope {scope!r}; expected one of {SCOPES}")
-    if scope == "all":
+    if scope != "category":
         return None
     if scope_value:
         cat = str(scope_value)
@@ -125,6 +128,19 @@ def resolve_category(store, seed_row: int, scope: str, scope_value: str | None) 
     if cat not in store.label_index:
         raise ValueError(f"unknown category {cat!r}")
     return cat
+
+
+def resolve_author(store, scope: str, scope_value: str | None) -> tuple[str, np.ndarray] | None:
+    """作者範圍 → (作者 ID, 該作者的 rows)；其他範圍回 None。未給或未知的作者 raise ValueError。"""
+    if scope != "author":
+        return None
+    from app.backend.data.authors import get_author_index
+    if not scope_value:
+        raise ValueError("scope 'author' needs scope_value (author id)")
+    rows = get_author_index(store).rows_of(scope_value)
+    if not len(rows):
+        raise ValueError(f"unknown author {scope_value!r}")
+    return str(scope_value), np.asarray(rows, dtype=np.int64)
 
 
 # ---- 先套範圍、算一次分數，再依時間分前後（joint）----
@@ -140,20 +156,20 @@ class _Ranked:
         return _Ranked(self.rows[:n], self.scores[:n], self.eligible, self.latency_ms, self.engine)
 
 
-def _scope_scores(store, q: np.ndarray, category: str | None) -> tuple[np.ndarray | None, np.ndarray]:
+def _scope_scores(store, q: np.ndarray, scope_rows: np.ndarray | None) -> tuple[np.ndarray | None, np.ndarray]:
     """範圍內每一列與 q 的 BLAS 內積：(範圍的 rows（None = 全部，遞增）, 分數)。
 
     與 ExactEngine 的兩條路徑相同：全部或夠密時對連續區塊做矩陣乘（切片不複製），否則分塊取出符合的列。
     """
     from app.backend.engine.exact import BLOCK_ROWS, DENSE_RATIO, GATHER_CHUNK
     X = store.X
-    if category is None:
+    if scope_rows is None:
         s = np.empty(store.n, dtype=np.float32)
         for a in range(0, store.n, BLOCK_ROWS):
             b = min(a + BLOCK_ROWS, store.n)
             s[a:b] = X[a:b] @ q
         return None, s
-    rows = np.asarray(store.label_rows(category), dtype=np.int64)
+    rows = scope_rows
     s = np.empty(len(rows), dtype=np.float32)
     if len(rows) == 0:
         return rows, s
@@ -170,7 +186,7 @@ def _scope_scores(store, q: np.ndarray, category: str | None) -> tuple[np.ndarra
     return rows, s
 
 
-def _joint_ranked(store, seed_row: int, t0: int, category: str | None, depth: int,
+def _joint_ranked(store, seed_row: int, t0: int, scope_rows: np.ndarray | None, depth: int,
                   engine_name: str) -> tuple[dict[str, _Ranked], float] | None:
     """前、後兩欄各自的前 depth 名（分數降冪、同分 row 升冪，分數為 float64 重算後的值），
     與 ExactEngine 對同樣 filter 查 depth 筆的結果完全相同。種子向量為零向量時回 None（走 per_column）。"""
@@ -182,7 +198,7 @@ def _joint_ranked(store, seed_row: int, t0: int, category: str | None, depth: in
         return None
     q = q / norm
     q64 = q.astype(np.float64)
-    base, s = _scope_scores(store, q, category)
+    base, s = _scope_scores(store, q, scope_rows)
     ts = store.v1_ts if base is None else store.v1_ts[base]
     shared_ms = (time.perf_counter() - t) * 1000
 
@@ -307,6 +323,10 @@ def vertical(seed_row: int, scope: str = "all", scope_value: str | None = None, 
     if t0 < 0:
         raise ValueError(f"seed row {seed_row} has no v1 timestamp")
     category = resolve_category(store, seed_row, scope, scope_value)
+    author = resolve_author(store, scope, scope_value)
+    author_id, scope_rows = author if author else (None, None)
+    if category is not None:
+        scope_rows = np.asarray(store.label_rows(category), dtype=np.int64)
 
     seed = store.paper(seed_row, abstract=True)
     seed_title_norm = normalize_title(seed["title"])
@@ -314,13 +334,13 @@ def vertical(seed_row: int, scope: str = "all", scope_value: str | None = None, 
     seed_work = work_ids(seed_row)
 
     t_start = time.perf_counter()
-    out = {"seed": seed, "scope": {"scope": scope, "category": category}}
+    out = {"seed": seed, "scope": {"scope": scope, "category": category, **({"author": author_id} if author_id else {})}}
     from app.backend.engine.exact import ExactEngine
     joint = None
     if isinstance(engine, ExactEngine):
-        joint = _joint_ranked(store, seed_row, t0, category, MAX_CANDIDATES, engine.name)
+        joint = _joint_ranked(store, seed_row, t0, scope_rows, MAX_CANDIDATES, engine.name)
     for direction in ("before", "after"):
-        flt = build_filter(direction, t0, category)
+        flt = build_filter(direction, t0, category, author_id)
         out[direction] = _column(store, engine, seed_row, seed_title_norm, seed["arxiv_id"],
                                  seed_work, work_ids, flt, k, candidates,
                                  ranked=joint[0][direction] if joint else None)
@@ -337,6 +357,7 @@ def check_result_invariants(store, out: dict) -> list[str]:
     t0 = seed["v1_ts"]
     cat = out["scope"]["category"]
     seed_norm = normalize_title(seed["title"])
+    author = resolve_author(store, out["scope"]["scope"], out["scope"].get("author"))
     for direction in ("before", "after"):
         col = out[direction]
         ids = [p["arxiv_id"] for p in col["results"]]
@@ -349,6 +370,8 @@ def check_result_invariants(store, out: dict) -> list[str]:
                 errs.append(f"{direction}: row {r} v1_ts {ts} vs seed {t0}")
             if cat is not None and cat not in p["labels"]:
                 errs.append(f"{direction}: row {r} lacks label {cat}")
+            if author is not None and r not in author[1]:
+                errs.append(f"{direction}: row {r} is not by {author[0]}")
             if r == seed["row"]:
                 errs.append(f"{direction}: seed returned")
             if seed_norm and normalize_title(p["title"]) == seed_norm:

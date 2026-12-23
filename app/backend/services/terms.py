@@ -64,6 +64,9 @@ ERA_VS_K = 2               # 時期 vs_prev 每邊最多幾個
 MAX_BOUNDS = 3             # 時期分界最多幾個（取 ratio 最大的）
 MIN_ERA_YEARS = 2          # 每個時期至少幾年
 COMPARE_MIN_PAPERS = 20    # 兩段比較時每段至少幾篇
+# 作者一年只有幾篇到幾十篇，用類別的門檻幾乎選不出詞；門檻降低，但 |z| 的標準不變
+AUTHOR_MIN_COUNT = 4       # 作者時間軸：兩組合計次數少於此值的詞不選
+AUTHOR_COMPARE_MIN_PAPERS = 10
 TABLE_CACHE_MAX = 6        # 行程內最多保留幾個實體的詞頻表
 
 # 英文虛詞
@@ -199,6 +202,14 @@ def _words(term: str) -> set[str]:
 
 # ---------------------------------------------------------------- 選詞
 
+def min_count_of(entity_type: str) -> int:
+    return AUTHOR_MIN_COUNT if entity_type == "author" else MIN_COUNT
+
+
+def compare_min_papers(entity_type: str) -> int:
+    return AUTHOR_COMPARE_MIN_PAPERS if entity_type == "author" else COMPARE_MIN_PAPERS
+
+
 def select_terms(z: Mapping[str, float], k: int, side: int = 1, z_min: float = Z_MIN,
                  counts: Mapping[str, float] | None = None) -> list[str]:
     """依 side·z 由大到小選最多 k 個詞（side = +1 選 z > 0 的「↑」，−1 選 z < 0 的「↓」）。
@@ -249,6 +260,7 @@ class TermTable:
     counts: np.ndarray       # (Y, V) int32：詞在該年出現的篇數
     totals: np.ndarray       # (Y,) int64：該年所有詞（含被剪掉的）的詞次總和
     prior: np.ndarray        # (V,) float64：α₀ · f_w / Σf
+    min_count: int = MIN_COUNT   # 選詞時兩組合計的次數門檻
 
     def year_mask(self, lo: int, hi: int) -> np.ndarray:
         return (self.years >= lo) & (self.years <= hi)
@@ -280,7 +292,7 @@ def build_table(titles_by_year: Mapping[int, list[str]], min_count: int = MIN_CO
     return TermTable(years=np.asarray(years, dtype=np.int64),
                      papers=np.asarray([len(titles_by_year[y]) for y in years], dtype=np.int64),
                      vocab=vocab, counts=full[:, keep].astype(np.int32), totals=totals,
-                     prior=alpha0 * bg[keep].astype(np.float64) / bg_total)
+                     prior=alpha0 * bg[keep].astype(np.float64) / bg_total, min_count=min_count)
 
 
 @dataclass
@@ -305,14 +317,14 @@ class FieldTable(TermTable):
 
 
 def _field_table(years, papers, vocab, counts_title, counts_abs, totals_title, totals_abs,
-                 weight: float, alpha0: float = ALPHA0) -> FieldTable:
+                 weight: float, alpha0: float = ALPHA0, min_count: int = MIN_COUNT) -> FieldTable:
     counts = counts_title.astype(np.float64) + weight * counts_abs.astype(np.float64)
     totals = totals_title.astype(np.float64) + weight * totals_abs.astype(np.float64)
     bg_total = float(totals.sum()) or 1.0
     return FieldTable(years=years, papers=papers, vocab=list(vocab), counts=counts, totals=totals,
                       prior=alpha0 * counts.sum(axis=0) / bg_total,
                       counts_title=counts_title, counts_abs=counts_abs, totals_title=totals_title,
-                      totals_abs=totals_abs, weight=float(weight))
+                      totals_abs=totals_abs, weight=float(weight), min_count=min_count)
 
 
 def _abs_ids(docs: list[tuple[str, str]], vindex: Mapping[str, int]) -> np.ndarray:
@@ -333,10 +345,10 @@ def _abs_chunk(job: tuple[list[str], list[tuple[str, str]]]) -> np.ndarray:
 
 
 def build_field_table(docs_by_year: Mapping[int, list[tuple[str, str]]], weight: float = ABSTRACT_WEIGHT,
-                      pool=None, chunk: int = 2000) -> FieldTable:
+                      pool=None, chunk: int = 2000, min_count: int = MIN_COUNT) -> FieldTable:
     """{年份: [(標題, 摘要)]} → FieldTable。pool（multiprocessing.Pool）有給時摘要斷詞分批平行處理；
     結果與單行程相同。"""
-    base = build_table({y: [t for t, _ in docs] for y, docs in docs_by_year.items()})
+    base = build_table({y: [t for t, _ in docs] for y, docs in docs_by_year.items()}, min_count)
     V = len(base.vocab)
     years = [int(y) for y in base.years]
     jobs = [(yi, docs_by_year[y][i:i + chunk]) for yi, y in enumerate(years)
@@ -350,7 +362,7 @@ def build_field_table(docs_by_year: Mapping[int, list[tuple[str, str]]], weight:
     for (yi, _), ids in zip(jobs, parts):
         counts_abs[yi] += np.bincount(ids, minlength=V)
     return _field_table(base.years, base.papers, base.vocab, base.counts, counts_abs.astype(np.int32),
-                        base.totals, counts_abs.sum(axis=1).astype(np.int64), weight)
+                        base.totals, counts_abs.sum(axis=1).astype(np.int64), weight, min_count=min_count)
 
 
 def save_field_table(path: Path, table: FieldTable, signature: str) -> None:
@@ -365,14 +377,14 @@ def save_field_table(path: Path, table: FieldTable, signature: str) -> None:
     os.replace(tmp, path)
 
 
-def load_field_table(path: Path, signature: str | None = None) -> FieldTable | None:
+def load_field_table(path: Path, signature: str | None = None, min_count: int = MIN_COUNT) -> FieldTable | None:
     """讀 .npz；檔案不在、壞掉或簽章不符時回 None。"""
     try:
         with np.load(Path(path), allow_pickle=False) as z:
             if signature is not None and str(z["signature"]) != signature:
                 return None
             return _field_table(z["years"], z["papers"], z["vocab"].tolist(), z["counts_title"], z["counts_abs"],
-                                z["totals_title"], z["totals_abs"], float(z["weight"]))
+                                z["totals_title"], z["totals_abs"], float(z["weight"]), min_count=min_count)
     except (OSError, ValueError, KeyError):
         return None
 
@@ -381,9 +393,10 @@ class AbstractTableMissing(RuntimeError):
     """類別太大、又沒有預先建好的標題＋摘要詞表（scripts/build_abstract_terms.py）。"""
 
 
-def _contrast(table: TermTable, sel1: np.ndarray, sel2: np.ndarray, min_count: int = MIN_COUNT,
+def _contrast(table: TermTable, sel1: np.ndarray, sel2: np.ndarray, min_count: int | None = None,
               alpha0: float = ALPHA0) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
-    """(合格的詞, z, 第一組篇數, 第二組篇數)；合格 = 兩組合計 ≥ min_count 次。"""
+    """(合格的詞, z, 第一組篇數, 第二組篇數)；合格 = 兩組合計 ≥ min_count 次（預設用詞頻表的門檻）。"""
+    min_count = table.min_count if min_count is None else min_count
     c1 = table.counts[sel1].sum(axis=0, dtype=np.float64)
     c2 = table.counts[sel2].sum(axis=0, dtype=np.float64)
     n1 = float(table.totals[sel1].sum())
@@ -396,7 +409,7 @@ def _contrast(table: TermTable, sel1: np.ndarray, sel2: np.ndarray, min_count: i
     return [table.vocab[i] for i in np.flatnonzero(ok)], z, c1, c2
 
 
-def z_scores(table: TermTable, sel1: np.ndarray, sel2: np.ndarray, min_count: int = MIN_COUNT,
+def z_scores(table: TermTable, sel1: np.ndarray, sel2: np.ndarray, min_count: int | None = None,
              alpha0: float = ALPHA0) -> dict[str, float]:
     """第一組（sel1 年份）→ 第二組（sel2）的 z 分數；只回傳兩組合計 ≥ min_count 次的詞。"""
     names, z, _, _ = _contrast(table, sel1, sel2, min_count, alpha0)
@@ -471,23 +484,26 @@ def _check_text(text: str) -> str:
     return text
 
 
-def _params(text: str = "title") -> dict:
+def _params(text: str = "title", entity_type: str = "category") -> dict:
     """詞參數。標題模式的內容不可改（快取簽章與 /llm/shift 的離線快取都靠它）。"""
     words = " ".join(sorted(STOPWORDS)) + "|" + " ".join(sorted(GENERIC_UNIGRAMS))
     out = {"v": TERMS_VERSION, "alpha0": ALPHA0, "min_count": MIN_COUNT, "z_min": Z_MIN,
            "merge_share": MERGE_SHARE, "year_k": YEAR_K, "era_label_k": ERA_LABEL_K, "era_vs_k": ERA_VS_K,
            "max_bounds": MAX_BOUNDS, "min_era_years": MIN_ERA_YEARS,
            "stop": hashlib.sha1(words.encode()).hexdigest()[:12]}
+    if entity_type == "author":
+        out["min_count"] = AUTHOR_MIN_COUNT
     if _check_text(text) == "title_abstract":
         out.update(text=text, av=ABSTRACT_TERMS_VERSION, aw=ABSTRACT_WEIGHT,
                    astop=hashlib.sha1(" ".join(sorted(ABSTRACT_STOPWORDS)).encode()).hexdigest()[:12])
     return out
 
 
-def data_signature(store, by_year: Mapping[int, np.ndarray], text: str = "title") -> str:
+def data_signature(store, by_year: Mapping[int, np.ndarray], text: str = "title",
+                   entity_type: str = "category") -> str:
     """資料與詞參數的簽章：rows、年份分組、停用詞或參數任何改變都會讓快取失效。"""
     h = hashlib.sha1()
-    h.update(json.dumps({"n": int(store.n), **_params(text)}, sort_keys=True).encode())
+    h.update(json.dumps({"n": int(store.n), **_params(text, entity_type)}, sort_keys=True).encode())
     for y in sorted(by_year):
         h.update(str(y).encode())
         h.update(np.ascontiguousarray(by_year[y], dtype=np.int64).tobytes())
@@ -522,7 +538,7 @@ def entity_table(store, entity_type: str, entity_id: str, by_year: Mapping[int, 
     text = "title_abstract"：LRU → cache_dir 下的 .npz → 篇數 ≤ ABSTRACT_LIVE_MAX 時現算並存檔 →
     否則 AbstractTableMissing。
     """
-    sig = sig or data_signature(store, by_year, text)
+    sig = sig or data_signature(store, by_year, text, entity_type)
     key = ("table", text, entity_type, entity_id, sig)
     with _key_lock(key):
         with _guard:
@@ -532,17 +548,17 @@ def entity_table(store, entity_type: str, entity_id: str, by_year: Mapping[int, 
         if _check_text(text) == "title":
             titles = {int(y): [store.payload(int(r)).get("title") or "" for r in rows]
                       for y, rows in by_year.items()}
-            table = build_table(titles)
+            table = build_table(titles, min_count_of(entity_type))
         else:
             path = field_table_file(cache_dir, entity_type, entity_id) if cache_dir is not None else None
-            table = load_field_table(path, sig) if path is not None else None
+            table = load_field_table(path, sig, min_count_of(entity_type)) if path is not None else None
             if table is None:
                 n = sum(len(r) for r in by_year.values())
                 if n > ABSTRACT_LIVE_MAX:
                     raise AbstractTableMissing(
                         f"{entity_id}: {n} papers; run python -m app.backend.scripts.build_abstract_terms "
                         f"--categories {entity_id}")
-                table = build_field_table(read_docs(store, by_year))
+                table = build_field_table(read_docs(store, by_year), min_count=min_count_of(entity_type))
                 if path is not None:
                     try:
                         save_field_table(path, table, sig)
@@ -590,7 +606,7 @@ def _era_new_terms(era: Mapping, base: Mapping) -> list[str]:
 
 def _timeline_terms_one(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.ndarray],
                         pairs: list, bounds: list[int], cache_dir, use_cache: bool, text: str) -> dict:
-    dsig = data_signature(store, by_year, text)
+    dsig = data_signature(store, by_year, text, entity_type)
     h = hashlib.sha1(json.dumps({"data": dsig, "pairs": pairs, "bounds": bounds}).encode()).hexdigest()
     key = (str(cache_dir), text, entity_type, entity_id, h)
     with _key_lock(key):
@@ -618,7 +634,7 @@ def _timeline_terms_one(store, entity_type: str, entity_id: str, by_year: Mappin
         if use_cache:
             _write_cache(_cache_file(cache_dir, entity_type, entity_id, text),
                          {"signature": h, "entity_type": entity_type, "entity_id": entity_id,
-                          "params": _params(text), "years": out_years, "eras": res["eras"]})
+                          "params": _params(text, entity_type), "years": out_years, "eras": res["eras"]})
             _result_cache[key] = res
         return copy.deepcopy(res)
 
@@ -666,8 +682,9 @@ def compare(store, entity_type: str, entity_id: str, by_year: Mapping[int, np.nd
         raise ValueError("a_to must be earlier than b_from")
     na = sum(len(r) for y, r in by_year.items() if a_from <= y <= a_to)
     nb = sum(len(r) for y, r in by_year.items() if b_from <= y <= b_to)
-    if min(na, nb) < COMPARE_MIN_PAPERS:
-        raise ValueError(f"each range needs at least {COMPARE_MIN_PAPERS} papers (a={na}, b={nb})")
+    need = compare_min_papers(entity_type)
+    if min(na, nb) < need:
+        raise ValueError(f"each range needs at least {need} papers (a={na}, b={nb})")
     table = entity_table(store, entity_type, entity_id, by_year)
     terms = shift_terms(table, table.year_mask(a_from, a_to), table.year_mask(b_from, b_to), k)
     out = {"a": {"from": a_from, "to": a_to, "count": na}, "b": {"from": b_from, "to": b_to, "count": nb},

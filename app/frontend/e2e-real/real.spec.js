@@ -190,3 +190,32 @@ test('真實後端：論文搜尋（拼錯更正、被引數先驗、標題完�
   for (const m of metas) expect(m).toMatch(/20(19|20)-/)
   await shot(page, '08-search')
 })
+
+test('真實後端：作者時間軸、代表論文、同作者範圍（不呼叫 LLM）', async ({ page }) => {
+  test.setTimeout(300000)
+  await page.goto('/')
+  await expect(page.getByTestId('author-starts')).toContainText('Yoshua Bengio')
+  await page.getByTestId('cat-input').fill('yoshua bengio')
+  await page.getByTestId('author-suggest').getByRole('link', { name: /Yoshua Bengio/ }).first().click()
+  await expect(page).toHaveURL(/timeline\/author\/A5086198262\?year=/)
+  await expect(page.locator('h1')).toHaveText('Yoshua Bengio')
+  await expect(page.getByTestId('year-2000')).toBeDisabled() // 沒有論文的年份留在軸上，但不能選
+  await expect(page.getByTestId('reps').getByTestId('query-line')).toContainText('作者 Yoshua Bengio')
+  // 代表論文每一篇都要是這位作者的（標題列只列前 4 位，直接查作者清單）
+  const rows = await page.getByTestId('reps').locator('[data-row]').evaluateAll((els) => els.map((e) => e.dataset.row))
+  expect(rows.length).toBeGreaterThan(2)
+  for (const r of rows) expect((await (await page.request.get(`/api/papers/${r}/authors`)).json()).map((a) => a.id)).toContain('A5086198262')
+  await expect(page.getByTestId('compare-result')).toContainText('A 1995–')
+  await page.waitForTimeout(600)
+  await shot(page, '09-author-timeline')
+  // 種子頁改成只看同一位作者
+  await page.goto('/vertical/858497')
+  const sel = page.getByTestId('scope-author')
+  const value = await sel.locator('option', { hasText: 'Noam Shazeer' }).getAttribute('value')
+  await sel.selectOption(value)
+  await expect(page.getByTestId('col-after').getByTestId('query-line')).toContainText('只看 作者 Noam Shazeer')
+  const got = await page.getByTestId('result').evaluateAll((els) => els.map((e) => e.dataset.row))
+  expect(got.length).toBeGreaterThan(0)
+  for (const r of got) expect((await (await page.request.get(`/api/papers/${r}/authors`)).json()).map((a) => 'author:' + a.id)).toContain(value)
+  await shot(page, '10-vertical-author')
+})

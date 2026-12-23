@@ -99,6 +99,24 @@
 
 E2 的 exact 可以直接用 `analysis/timeline_vectors.py` 的 `full_pass`（全資料 exact 相似度）。
 
+### E1–E3 的結果（2026-12-23，全量，200 個種子，k=10）
+
+執行：`python -m app.backend.scripts.eval_app`；完整輸出在 [part2_d_eval.txt](../reports/evidence/part2_d_eval.txt)。正解另外獨立計算，篩選用原始 payload 重查，不使用索引。
+
+- **E1**：縱向查詢回傳 21,688 筆，違反條件 0 筆。
+- **E2**：預設的 `exact` 在三種範圍 recall 都是 1.0000；`router` 為全 arXiv 0.9997、同類別 1.0000、同作者 1.0000。
+- **E3**（毫秒，CPU 已降頻時量的）：
+
+| 操作 | p50 | p95 |
+|---|---:|---:|
+| 縱向查詢，全 arXiv，exact／router | 455／271 | 552／357 |
+| 縱向查詢，同類別，exact／router | 112／78 | 220／115 |
+| 縱向查詢，同作者，exact／router | 40／29 | 65／50 |
+| 類別時間軸（已有快取） | 9 | 14 |
+| 作者時間軸（即時計算） | 13 | 740 |
+
+E4（人工相關性）需要至少 2 人標註，尚未做。
+
 ## Benchmark（A–C）的指標
 
 見 [02](02-benchmark-a-b.md)：`recall@k`、`vs exact`、mean／p50／p95 ms、QPS、`viol`、build 時間。課程排名：recall 50%、時間 50%。

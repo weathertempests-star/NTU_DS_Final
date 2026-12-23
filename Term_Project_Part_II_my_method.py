@@ -37,6 +37,12 @@ Part II C：自己的 filtered search 方法（交件檔）。
       2–4 ns），也可選 SQ8（每筆 384 bytes，約 20 ns／列）。掃描的是「全部」符合的列，
       誤差只來自壓縮；在 20 萬筆子集上，精確 top-10 在 PQ 粗排中最深約第 350 名，
       所以取前 512 名精排後 recall 幾乎為 1。
+    * fast-scan 需要 AVX2 版的 faiss。pip 的 Windows wheel 是純量版（SIMD level = NONE），
+      fast-scan 每列約 200 ns，比精確計算還慢。codec="auto"（預設）會在 build 時於當下的機器上
+      實測 fast-scan 與二元碼兩種掃描，選每列時間較短的一種：
+        - 二元碼：(x - 平均) 做隨機正交投影到 512 維後取正負號，每筆 64 bytes；
+          用 faiss.knn_hamming（64-bit popcount，不需要 AVX2）取 Hamming 距離最小的前 1024 名精排。
+          掃描的同樣是「全部」符合的列，誤差只來自壓縮。
     * exact_below 預設 1024：符合筆數不到 rerank 的兩倍時，直接精確算比「掃描 + 精排 512 列」便宜。
     * 為什麼不在單一 query 內平行：harness 每個 query 都先跑 Exact，OpenBLAS 的執行緒
       還在 spin，此時 OpenMP 平行掃描會慢 10–100 倍（開發紀錄 partc/NOTES.md 有量測）。
@@ -94,10 +100,13 @@ def _single_leaf(cond):
 class FilterRouter:
     """依符合筆數選路線：小集合精確計算，其餘全掃連續倒排表的壓縮碼後精排。"""
 
-    def __init__(self, codec="pq", pq_m=128, rerank=512, exact_below=1024, chunk=4096,
+    def __init__(self, codec="auto", pq_m=128, rerank=512, exact_below=1024, chunk=4096,
                  train_points=200_000, seed=1234,
-                 ivf_fields=("labels",), range_fields=("update_date_ts",), name=None):
-        self.codec = codec                      # "pq"：4-bit PQ fast-scan；"sq8"：8-bit 純量量化
+                 ivf_fields=("labels",), range_fields=("update_date_ts",), name=None,
+                 bin_bits=512, bin_rerank=1024):
+        self.codec_arg = self.codec = codec     # "auto"：build 時實測選 pq 或 bin；"pq"：4-bit PQ fast-scan；
+                                                # "bin"：二元碼 + popcount；"sq8"：8-bit 純量量化
+        self.bin_bits, self.bin_rerank = bin_bits, bin_rerank  # 二元碼位元數與精排名次
         self.pq_m = pq_m                        # PQ 子空間數（d 要能整除；每筆碼 pq_m/2 bytes）
         self.rerank = rerank                    # 壓縮碼粗排取前幾名再用 float32 精排
         self.exact_below = exact_below          # 符合筆數 <= 此值：直接精確計算
@@ -106,8 +115,9 @@ class FilterRouter:
         self.gather_max = 65_536                # 沒建倒排表的 posting 超過此筆數就交給 harness 分塊算
         self.ivf_fields = tuple(ivf_fields)     # 每個值建一個 list 的 keyword 欄位
         self.range_fields = tuple(range_fields)  # 建排序索引與時間倒排表的數值欄位
-        self.name = name or (f"FilterRouter({codec}{pq_m if codec == 'pq' else ''},"
-                             f"R={rerank},ex<={exact_below})")
+        tag = {"pq": f"pq{pq_m},R={rerank}", "sq8": f"sq8,R={rerank}",
+               "bin": f"bin{bin_bits},R={bin_rerank}", "auto": "auto"}[codec]
+        self.name = name or f"FilterRouter({tag},ex<={exact_below})"
 
     # ------------------------------------------------------------------ build（不計時）
     def build(self, ctx):
@@ -128,6 +138,10 @@ class FilterRouter:
         self.ranges = {}
         self.degraded = False
         try:
+            if self.codec_arg == "auto":
+                self.codec = self._pick_codec()
+            if self.codec == "bin":
+                self._train_bin()
             for field in self.ivf_fields:
                 inv = self.payload.inverted.get(field)
                 if inv:
@@ -147,6 +161,69 @@ class FilterRouter:
             self._self_test()
         print(f"  [{self.name}] build {time.perf_counter() - t0:.1f}s"
               + ("  (faiss 功能不足，改用精確路線)" if self.degraded else ""), flush=True)
+
+    # ---- 二元碼（不需要 AVX2 的粗排）
+    def _train_bin(self):
+        """投影矩陣：d x bits 的隨機正交矩陣（bits > d 時取較大正交矩陣的前 d 列）；門檻 = 樣本平均的投影。
+
+        cosine／內積／L2 都適用：資料先 L2 normalize 時 Hamming 距離近似夾角；沒有 normalize 時
+        只是粗排，最後仍以 ctx.scores_rows 的真實分數精排。
+        """
+        m = max(self.bin_bits, self.d)
+        G = np.linalg.qr(np.random.default_rng(self.seed).standard_normal((m, m)))[0]
+        self.bin_G = np.ascontiguousarray(G[:self.d, :self.bin_bits], dtype=np.float32)
+        self.bin_t = self.train_x.mean(axis=0) @ self.bin_G
+
+    def _bin_codes(self, rows):
+        """指定 rows（依給定順序）的二元碼，(len(rows), bits/8) uint8；分塊避免大量暫存。"""
+        out = np.empty((len(rows), self.bin_bits // 8), dtype=np.uint8)
+        for a in range(0, len(rows), 131_072):
+            out[a:a + 131_072] = np.packbits(self.X[rows[a:a + 131_072]] @ self.bin_G > self.bin_t,
+                                             axis=1, bitorder="little")
+        return out
+
+    def _scan_bin(self, codes, q, k):
+        """在一段連續的二元碼中取 Hamming 距離最小的前幾名，回傳段內位置（未精排）。"""
+        r = min(max(self.bin_rerank, 6 * k), len(codes))   # k 很大時候選也要跟著加深
+        qb = np.packbits((q @ self.bin_G > self.bin_t)[None], axis=1, bitorder="little")
+        _, pos = faiss.knn_hamming(qb, codes, r)
+        pos = pos[0]
+        return pos[pos >= 0]
+
+    def _pick_codec(self):
+        """在這台機器上實測每列掃描時間，選較快的壓縮碼。任何一種不能用就選另一種。"""
+        x = self.train_x[:65_536]
+        if len(x) < 4096:                        # 資料太小，選哪個都一樣
+            return "pq"
+        cost = {}
+        try:
+            pq = faiss.IndexPQFastScan(self.d, self.pq_m, 4, self.fmetric)
+            pq.train(x[:20_000])
+            pq.add(x)
+            cost["pq"] = self._time_scan(lambda q: pq.search(q[None], min(self.rerank, len(x))), x)
+        except Exception:                        # noqa: BLE001  這版 faiss 沒有 fast-scan
+            pass
+        try:
+            self._train_bin()
+            codes = np.packbits(x @ self.bin_G > self.bin_t, axis=1, bitorder="little")
+            cost["bin"] = self._time_scan(lambda q: self._scan_bin(codes, q, 10), x)
+        except Exception:                        # noqa: BLE001  這版 faiss 沒有 knn_hamming
+            pass
+        if not cost:
+            raise RuntimeError("no usable compressed scan in this faiss build")
+        pick = min(cost, key=cost.get)
+        print(f"  [{self.name}] scan cost ns/row: "
+              + ", ".join(f"{c}={v / len(x) * 1e9:.1f}" for c, v in cost.items()) + f" -> {pick}", flush=True)
+        return pick
+
+    @staticmethod
+    def _time_scan(fn, x, repeat=7):
+        t = []
+        for i in range(repeat):
+            t0 = time.perf_counter()
+            fn(np.ascontiguousarray(x[i * 97]))
+            t.append(time.perf_counter() - t0)
+        return sorted(t)[repeat // 2]
 
     def _self_test(self):
         """build 後用幾個查詢跑一次快速路線；若這版 faiss 缺功能而丟例外或回傳不合格的 id，
@@ -200,6 +277,10 @@ class FilterRouter:
         if not values:
             return
         spans = {v: i for i, v in enumerate(values)}       # 值 -> list 編號
+        if self.codec == "bin":                            # 每個值一段連續的二元碼，順序同 posting list
+            self.kw_index[field] = [self._bin_codes(inv[v]) for v in values]
+            self.kw_lists[field] = spans
+            return
         batches = ((self.X[inv[v]], inv[v], np.full(len(inv[v]), i)) for v, i in spans.items())
         self.kw_index[field] = self._build_ivf(len(values), batches)
         self.kw_lists[field] = spans
@@ -225,6 +306,9 @@ class FilterRouter:
     def _build_range(self, field, col):
         perm, vals = self._sorted_index(col)
         m, ch = len(perm), self.chunk
+        if self.codec == "bin":                  # 依數值排序的二元碼；range = 連續切片，不需要分 list
+            self.ranges[field] = {"perm": perm, "vals": vals, "index": self._bin_codes(perm), "m": m}
+            return
         step = ch * max(1, 262_144 // ch)
 
         def batches():
@@ -313,7 +397,9 @@ class FilterRouter:
         """在給定 rows 內精確取 top-k；分數高到低，同分時 row id 小的在前（同 harness）。"""
         if len(rows) == 0:
             return []
-        s = self.ctx.scores_rows(rows, q)
+        # 每次最多算 512 列：矩陣再大 OpenBLAS 會喚醒多執行緒，幾百列的工作反而變慢
+        s = (self.ctx.scores_rows(rows, q) if len(rows) <= 512 or len(rows) > 4096 else
+             np.concatenate([self.ctx.scores_rows(rows[a:a + 512], q) for a in range(0, len(rows), 512)]))
         if len(rows) > k:
             keep = np.argpartition(-s, k - 1)[:k]
             rows, s = rows[keep], s[keep]
@@ -339,6 +425,9 @@ class FilterRouter:
         info = self.ranges[field]
         if hi - lo <= self.exact_below:
             return self._exact_rows(info["perm"][lo:hi], q, k)
+        if self.codec == "bin":
+            pos = self._scan_bin(info["index"][lo:hi], q, k)
+            return self._exact_rows(info["perm"][lo + pos], q, k)
         ch = self.chunk
         l0, l1 = lo // ch, (hi - 1) // ch + 1
         sel = None
@@ -365,6 +454,9 @@ class FilterRouter:
             return self._exact_rows(rows, q, k)
         if p[0] == "kw":
             li = self.kw_lists[p[1]][p[2]]
+            if self.codec == "bin":
+                pos = self._scan_bin(self.kw_index[p[1]][li], q, k)
+                return self._exact_rows(self.payload.inverted[p[1]][p[2]][pos], q, k)
             cand = self._scan(self.kw_index[p[1]], li, li + 1, q, k)
             return self._exact_rows(cand, q, k)
         return self._search_range(p[1], p[2], p[3], q, k)

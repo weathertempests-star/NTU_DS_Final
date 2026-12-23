@@ -37,6 +37,7 @@ class ShiftTerms(BaseModel):
 
 
 class ShiftRequest(BaseModel):
+    entity_type: Literal["category", "author"] = "category"
     entity_id: str = Field(..., min_length=1, max_length=64)
     year: int
     prev_rows: list[int] = Field(..., min_length=1, max_length=tasks.MAX_SHIFT_ROWS)
@@ -60,6 +61,15 @@ def _check_rows(store, rows) -> None:
     for r in rows:
         if not 0 <= int(r) < store.n:
             raise HTTPException(status_code=404, detail=f"row {r} out of range [0, {store.n})")
+
+
+def _author(store, author_id: str) -> dict | None:
+    from app.backend.data.authors import AuthorIndexMissing
+    from app.backend.services.authors import describe
+    try:
+        return describe(store, author_id)
+    except AuthorIndexMissing as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
 
 
 def _run(fn, *args, **kwargs) -> dict:
@@ -91,8 +101,14 @@ def llm_shift(req: ShiftRequest, store=Depends(get_store),
     # rows 會扣掉與 prev_rows 重複的列；扣完是空的就沒有「後一年」可比（否則白呼叫兩次 API 又快取一份不合格的結果）
     if not set(req.rows) - set(req.prev_rows):
         raise HTTPException(status_code=422, detail="rows must contain at least one row not in prev_rows")
+    author = None
+    if req.entity_type == "author":
+        info = _author(store, req.entity_id)
+        if info is None:
+            raise HTTPException(status_code=404, detail=f"unknown author {req.entity_id!r}")
+        author = info["name"]
     return _run(tasks.shift, service, store, req.entity_id, req.year, req.prev_rows, req.rows,
-                req.prev_year, req.lang, req.terms.model_dump() if req.terms else None)
+                req.prev_year, req.lang, req.terms.model_dump() if req.terms else None, author)
 
 
 @router.post("/llm/parse-query")

@@ -55,6 +55,8 @@
 | `run_crawl.sh`、`crawl.log` | 背景抓取腳本與進度 log | 背景爬蟲，**不要停、不要刪** |
 | `llm_cache.sqlite` | LLM 回應快取，供離線重播 | `llm/cache.py` |
 | `search/title_*.npy`、`title_vocab.json`、`title_meta.json` | 標題詞索引（詞 → rows 的 CSR、字元 trigram → 詞、每篇詞數）；全量約 74 MB、建置約 1 分鐘 | `scripts/build_title_index.py` |
+| `authors/authors.npz`、`names.txt`、`tokens.txt`、`meta.json` | 作者索引：作者 → rows、姓名詞 → 作者；683,618 位、約 90 MB、建置約 3 分鐘 | `scripts/build_author_index.py` |
+| `timeline/author_<id>_<hash>.json` | 作者的排列檢定結果 | `services/timeline.py` |
 | `llm_usage.jsonl` | 每次真的呼叫 Claude 的 tokens、延遲（費用由此推算） | `llm/service.py` |
 
 目前已有時間軸快取的類別：cs.CL、cs.CV、cs.LG、stat.ML（含轉變詞），以及 cs.CR、astro-ph（只有排列檢定）。
@@ -64,3 +66,11 @@
 - [x] `v1_ts.npy`：秒級 v1 時間（縱向查詢的前／後判斷需要）。已由 `app/backend/scripts/prepare_data.py` 產生於 `app/data_cache/`
 - [x] arXiv id 還原：改存成 `app/data_cache/arxiv_ids.txt`（每行一個），同上
 - [x] labels 的 posting list 預存：`labels_vocab.json`、`labels_indptr.npy`、`labels_rows.npy`（CSR），同上
+
+## 評估與證據（2026-12-23）
+
+| 檔案 | 內容 | 產生方式 |
+|---|---|---|
+| `part1/` | Part I notebook（含輸出）、逐題 CSV、recall–時間圖 | 見 [part1/README.md](../part1/README.md) |
+| `reports/evidence/` | Part II A–C 的執行輸出、逐題 CSV、D 的評估、報告用截圖 | 見 [reports/evidence/README.md](../reports/evidence/README.md) |
+| `app/backend/scripts/eval_app.py` | D 的 E1–E3 | `python -m app.backend.scripts.eval_app` |

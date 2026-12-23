@@ -117,6 +117,16 @@ def test_encoder_vector_is_used(store, index, engine):
     assert out["results"][0]["row"] == 1000 or out["results"][0]["similarity"] >= 0.999
 
 
+def test_encoder_gets_corrected_text(store, index, engine):
+    """拼錯的字先更正再編碼；沒有更正時原文照送（大小寫、標點不動）。"""
+    seen = []
+    vec = store.X[5].astype(np.float32)
+    svc.search("nueral networks", store=store, index=index, engine=engine, encoder=lambda t: seen.append(t) or vec, k=3)
+    out = svc.search("Neural Networks", store=store, index=index, engine=engine, encoder=lambda t: seen.append(t) or vec, k=3)
+    assert seen == ["neural networks", "Neural Networks"]
+    assert out["query"]["corrections"] == []
+
+
 def test_no_match_no_encoder_is_empty(store, index, engine):
     out = run(store, index, engine, "≈≈ ++ ##", k=5)
     assert out["results"] == [] and out["query"]["mode"] == "lexical" and out["query"]["vector_source"] is None

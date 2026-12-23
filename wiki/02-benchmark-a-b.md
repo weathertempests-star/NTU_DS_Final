@@ -67,12 +67,14 @@ B 只取 100 個 candidate 再過濾。若相似度與 filter 無關，100 個�
 
 ## 報告要放的證據
 
-- [ ] `--survey` 輸出截圖
-- [ ] `--check-filter` 通過的截圖
-- [ ] A、B、C 同一次執行的 Summary 表截圖（recall@k、mean／p50／p95 ms、viol）
-- [ ] 依符合筆數分組的 recall 與時間表截圖
-- [ ] 硬體與參數：CPU、RAM、`--threads`、HNSW `M`／`efConstruction`、`efSearch`、candidates
-- [ ] HNSW build 時間（第一次建置後會 cache）
+檔案都在 [reports/evidence](../reports/evidence/README.md)。
+
+- [x] `--survey` 輸出截圖
+- [x] `--check-filter` 通過的截圖
+- [x] A、B、C 同一次執行的 Summary 表截圖（recall@k、mean／p50／p95 ms、viol）
+- [x] 依符合筆數分組的 recall 與時間表截圖
+- [x] 硬體與參數：CPU、RAM、`--threads`、HNSW `M`／`efConstruction`、`efSearch`、candidates
+- [x] HNSW build 時間（第一次建置後會 cache）
 
 ## 實測結果（2026-12-10，NetDB-09，8 執行緒，1,000 題，k=10）
 
@@ -86,3 +88,22 @@ A、B、C 在同一次執行中測得；逐題結果在 `partc/results/abc_full_
 
 - B 有 69.4% 的題目回傳不足 k 筆：先取 100 個候選再過濾，窄條件下幾乎全被濾掉。
 - 建置時間：payload index 39.1 秒、HNSW 196.5 秒（都有快取）。
+
+## Windows 筆電的結果（2026-12-23，i7-13620H、32 GB、8 執行緒、k=10）
+
+兩組各 1,000 題，沒有重疊。`viol`、`invalid`、`errors` 全為 0；Exact 與 `closest_ids` 一致率 1.0000。
+
+| 題目 | 方法 | Recall@10 | 平均 ms | p95 ms | labels | submitter | 日期範圍 | 不足 k 筆 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1–1,000 | A：Exact | 1.0000 | 67.0 | 312.8 | 1.0000 | 1.0000 | 1.0000 | 0% |
+| | B：HNSW post-filter | 0.3250 | 5.70 | 9.24 | 0.0550 | 0.0003 | 0.9367 | 69.4% |
+| | C：FilterRouter | 0.9981 | 2.33 | 7.48 | 0.9953 | 1.0000 | 0.9991 | 0% |
+| 1,001–2,000 | A：Exact | 1.0000 | 111.6 | 453.4 | 1.0000 | 1.0000 | 1.0000 | 0% |
+| | B：HNSW post-filter | 0.3453 | 8.99 | 14.07 | 0.0466 | 0.0000 | 0.9283 | 67.0% |
+| | C：FilterRouter | 0.9986 | 3.97 | 12.28 | 0.9956 | 1.0000 | 0.9997 | 0% |
+
+- 兩組的毫秒不能互比：筆電持續負載後會降頻。各跑兩次，recall 完全相同，C 比 A 快 28–30 倍、比 B 快 2.3–2.4 倍，見 [證據說明](../reports/evidence/README.md)。
+- 與 NetDB-09 的差別：那台的 faiss 有 AVX2，C 用 4-bit PQ，recall 1.0000；這台沒有，C 自動改用二元碼（[03](03-method-c.md)）。
+- 參數：HNSW `M=32`、`efConstruction=80`、候選 100；C 為 `codec="auto"`、512 位元、精排 1,024 名。HNSW 從快取載入約 6 秒，第一次建置時間見上一節。
+
+![依符合筆數分組](../reports/evidence/part2_by_selectivity.png)

@@ -62,7 +62,7 @@
 
 資料的向量是 all-MiniLM-L6-v2 對標題的 embedding。
 
-- 有裝 `sentence-transformers`（選用）：直接用同一個模型編碼查詢文字。
+- 有裝 `sentence-transformers`（選用）：直接用同一個模型編碼查詢文字。12/23 起先套用拼字更正再編碼：原本編碼的是原始輸入，「atention」因此把 Graph Attention Networks 排到 *Attention Is All You Need* 前面。
 - 沒裝（預設）：**錨點質心**。取全資料的詞比對前 20 篇，向量依分數加權平均後正規化（pseudo-relevance feedback）。
   錨點不受 filter 限制：它代表文字的語意，filter 只限制要找的論文。
   所以「在 cs.CV 2015–2017 找 attention」會用全資料的 attention 論文定出方向，再在 cs.CV 那幾年裡找最接近的論文。

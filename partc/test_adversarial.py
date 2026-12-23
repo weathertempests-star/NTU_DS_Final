@@ -65,7 +65,12 @@ def test_range_lists(m, ctx, queries):
         for qi, q in enumerate(queries):
             for k in (1, 10, 100):
                 tag = f"range lo={lo} hi={hi} q={qi} k={k}"
-                if hi - lo > ex:                      # 直接檢查粗排候選（精排前）都在 [lo, hi)
+                if hi - lo > ex and m.codec == "bin":  # 二元碼：段內位置加 lo 後都在 [lo, hi)
+                    pos = lo + m._scan_bin(info["index"][lo:hi], q, k)
+                    check(pos.min() >= lo and pos.max() < hi, f"{tag}: bin candidates outside [lo,hi)")
+                    check(len(pos) == len(np.unique(pos)) == min(hi - lo, max(m.bin_rerank, 6 * k)),
+                          f"{tag}: bin candidates {len(pos)}")
+                elif hi - lo > ex:                    # 直接檢查粗排候選（精排前）都在 [lo, hi)
                     l0, l1 = lo // ch, (hi - 1) // ch + 1
                     sel = None
                     if lo != l0 * ch or (hi != l1 * ch and hi != M):
@@ -205,7 +210,7 @@ def test_build_failure(mod, ctx, tests):
 
     faiss.IndexIVFPQFastScan = boom
     try:
-        m = mod.FilterRouter()
+        m = mod.FilterRouter(codec="pq")
         m.build(ctx)
     finally:
         faiss.IndexIVFPQFastScan = orig
@@ -227,21 +232,22 @@ def main():
     tests = load_tests(folder, 200)
     X = load_vectors(folder, "cosine")
     ctx = Context(folder, X, payload, "cosine")
-    m = mod.FilterRouter()
-    m.build(ctx)
-    check(not m.degraded, "cosine: degraded (self-test failed)")
     queries = [prepare_query(t["query"], "cosine") for t in tests[:4]]
     rng = np.random.default_rng(7)
     queries.append(np.ascontiguousarray(X[int(rng.integers(ctx.n))]))   # 與資料列完全相同的 query
 
-    test_range_lists(m, ctx, queries)
-    compare_filter_and_search(m, ctx, range_conditions(payload), queries[0], "2-range")
-    compare_filter_and_search(m, ctx, odd_shapes(), queries[1], "3-shapes")
-    test_query_layout(m, queries[2], [t["conditions"] for t in tests[:40]])
-    m.degraded = True                                # degraded 路線也要合法
-    compare_filter_and_search(m, ctx, odd_shapes() + [t["conditions"] for t in tests[:40]],
-                              queries[3], "3-shapes-degraded")
-    m.degraded = False
+    for codec in ("pq", "bin", "auto"):              # auto = 交件預設（依機器選 pq 或 bin）
+        m = mod.FilterRouter(codec=codec)
+        m.build(ctx)
+        check(not m.degraded, f"cosine {codec}: degraded (self-test failed)")
+        test_range_lists(m, ctx, queries)
+        compare_filter_and_search(m, ctx, range_conditions(payload), queries[0], "2-range")
+        compare_filter_and_search(m, ctx, odd_shapes(), queries[1], "3-shapes")
+        test_query_layout(m, queries[2], [t["conditions"] for t in tests[:40]])
+        m.degraded = True                                # degraded 路線也要合法
+        compare_filter_and_search(m, ctx, odd_shapes() + [t["conditions"] for t in tests[:40]],
+                                  queries[3], "3-shapes-degraded")
+        m.degraded = False
     test_build_failure(mod, ctx, tests)
     del X, ctx
     for metric in ("l2", "ip"):

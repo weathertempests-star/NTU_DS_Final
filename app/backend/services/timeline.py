@@ -39,13 +39,14 @@ import numpy as np
 
 from app.backend.services import terms as terms_svc
 
-MIN_PER_YEAR = 20                  # 少於這個篇數的年份不算重心、不參與 shift
+MIN_PER_YEAR = 20                  # 少於這個篇數的年份不算重心、不參與 shift（類別）
+AUTHOR_MIN_PER_YEAR = 5            # 作者時間軸用的門檻：一位作者一年很少超過 20 篇
 N_PERM = 1000                       # 排列檢定次數
 PERM_SEED = 20261210                # 排列檢定的亂數種子（再與實體、年份混合）
 PERM_BATCH = 250                    # 每批排列數（指示矩陣大小 = PERM_BATCH × 兩年篇數）
 INCOMPLETE_YEARS = frozenset({2022})  # 資料快照只到 2022 年中，該年篇數不完整
 CACHE_VERSION = 1                   # 計算方式改變時加一，舊快取自動失效（只管排列檢定；詞另有 TERMS_VERSION）
-ENTITY_TYPES = ("category",)
+ENTITY_TYPES = ("category", "author")
 MAJOR_RATIO, MAJOR_P = 3.0, 0.01        # 轉向程度「明顯轉向」
 MODERATE_RATIO, MODERATE_P = 1.5, 0.05  # 轉向程度「有變化」
 
@@ -104,15 +105,30 @@ def _get_engine(engine, store):
 def entity_rows(store, entity_type: str, entity_id: str) -> tuple[np.ndarray, dict]:
     """實體的所有論文 rows（int64、遞增）與給 filter 用的條件。
 
-    目前只有 category（labels 任一個符合即可，與 analysis/ 的定義相同）；
-    之後加作者時間軸時在這裡加分支，回傳 {"rows": {"match": {"any": [...]}}} 條件即可。
+    category：labels 任一個符合即可，與 analysis/ 的定義相同；entity_id 是類別名稱。
+    author：entity_id 是 OpenAlex 作者 ID（A 開頭），列由作者索引（data/authors.py）取得。
     """
     if entity_type not in ENTITY_TYPES:
         raise ValueError(f"unknown entity_type {entity_type!r}; supported: {list(ENTITY_TYPES)}")
+    if entity_type == "author":
+        from app.backend.data.authors import get_author_index
+        rows = get_author_index(store).rows_of(entity_id)
+        if not len(rows):
+            raise EntityNotFound(f"unknown author {entity_id!r}")
+        return np.asarray(rows, dtype=np.int64), {"authors": {"match": {"value": entity_id}}}
     if entity_id not in store.label_index:
         raise EntityNotFound(f"unknown category {entity_id!r}")
     rows = np.asarray(store.label_rows(entity_id), dtype=np.int64)
     return rows, {"labels": {"match": {"value": entity_id}}}
+
+
+def entity_label(store, entity_type: str, entity_id: str) -> str:
+    """畫面顯示用的名稱：類別就是代號，作者是姓名。"""
+    if entity_type != "author":
+        return entity_id
+    from app.backend.data.authors import get_author_index
+    idx = get_author_index(store)
+    return idx.names[idx.position(entity_id)] or entity_id
 
 
 def _rows_by_year(store, rows: np.ndarray) -> dict[int, np.ndarray]:
@@ -261,7 +277,7 @@ def shift_level(shift: dict | None) -> str | None:
 
 
 def timeline(entity_type: str, entity_id: str, store=None, n_perm: int = N_PERM,
-             min_n: int = MIN_PER_YEAR, seed: int = PERM_SEED, cache_dir=None,
+             min_n: int | None = None, seed: int = PERM_SEED, cache_dir=None,
              use_cache: bool = True, text: str = "title") -> dict:
     """{"entity":{...},"years":[{"year","count","shift"|None,"incomplete"}],"eras":[...]}。
 
@@ -276,6 +292,8 @@ def timeline(entity_type: str, entity_id: str, store=None, n_perm: int = N_PERM,
     """
     store = _get_store(store)
     rows, _ = entity_rows(store, entity_type, entity_id)
+    if min_n is None:
+        min_n = AUTHOR_MIN_PER_YEAR if entity_type == "author" else MIN_PER_YEAR
     by_year = _rows_by_year(store, rows)
     sig = _signature(store, by_year, n_perm, min_n, seed)
     cdir = _cache_dir(store, cache_dir)
@@ -319,11 +337,15 @@ def timeline(entity_type: str, entity_id: str, store=None, n_perm: int = N_PERM,
                 y["shift"]["terms_title"] = t["terms_title"]
                 y["shift"]["abstract_terms"] = t["abstract_terms"]
 
-    entity = {"type": entity_type, "id": entity_id, "label": entity_id, "count": int(len(rows)),
+    entity = {"type": entity_type, "id": entity_id, "label": entity_label(store, entity_type, entity_id),
+              "count": int(len(rows)), "compare_min_papers": terms_svc.compare_min_papers(entity_type),
               "dated": int(sum(len(r) for r in by_year.values())),
               "n_perm": n_perm, "min_papers": min_n, "source": source,
               "text": extra["text"], "text_requested": text, "abstract_status": extra["abstract_status"],
               "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
+    if entity_type == "author":
+        from app.backend.services.authors import describe
+        entity["author"] = describe(store, entity_id)
     return {"entity": entity, "years": years, "eras": extra["eras"]}
 
 
@@ -415,9 +437,10 @@ def representatives(entity_type: str, entity_id: str, year: int, k: int = 5, n_c
     coverage = have / len(items) if items else 0.0
     ranked = rerank_by_importance(items) if rank_by == "importance" else items
 
-    query = {"vector": f"centroid {entity_id} {int(year)}", "filter": flt, "eligible": int(res.eligible),
+    label = entity_label(store, entity_type, entity_id)
+    query = {"vector": f"centroid {label} {int(year)}", "filter": flt, "eligible": int(res.eligible),
              "k": n_candidates, "engine": res.engine, "latency_ms": round(float(res.latency_ms), 1),
              "source": "live"}
     return {"query": query, "results": ranked[:k], "importance_coverage": round(coverage, 4),
-            "entity": {"type": entity_type, "id": entity_id}, "year": int(year),
+            "entity": {"type": entity_type, "id": entity_id, "label": label}, "year": int(year),
             "year_count": n_year, "rank_by": rank_by}

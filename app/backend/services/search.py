@@ -4,7 +4,7 @@
 1. filter：類別（`labels.match.value`）與年份（`v1_ts` 的 [year_from 1/1, year_to+1 1/1)），
    用 `eligible_rows` 先算出符合的列（pre-filter）。
 2. 詞比對：`TitleIndex.search(text, elig)`——拼錯容錯、前綴補全、BM25；只在符合的列中取前 LEX_TOP 名。
-3. 查詢向量：有 sentence-transformers 就直接編碼文字（與資料同一個模型）；否則取「全資料」的詞比對
+3. 查詢向量：有 sentence-transformers 就編碼套用拼字更正後的文字（與資料同一個模型）；否則取「全資料」的詞比對
    前 ANCHOR_M 名的向量依分數加權平均（錨點質心）。錨點不受 filter 限制，因為它代表的是文字的語意，
    filter 只限制要找的論文。
 4. filtered ANN：`engine.search(vec, filter, VEC_TOP)`，預設引擎 "router"（engine/router.py）。
@@ -158,7 +158,8 @@ def search(text: str, category: str | None = None, year_from: int | None = None,
     if encoder is None:
         from app.backend.services import embed
         encoder = embed.encode
-    vec = encoder(text)
+    vec_text = corrected_text(text, terms)  # 拼錯的字（atention）直接編碼會得到無關的向量
+    vec = encoder(vec_text)
     vec_src = "encoder"
     anchor_n = 0
     if vec is None:
@@ -219,7 +220,7 @@ def search(text: str, category: str | None = None, year_from: int | None = None,
     if vec is None:
         vector_desc = f"text: {text} (no vector: no title matched)"
     elif vec_src == "encoder":
-        vector_desc = f"text: {text} (all-MiniLM-L6-v2)"
+        vector_desc = f"text: {vec_text} (all-MiniLM-L6-v2)"
     else:
         vector_desc = f"text: {text} (anchor centroid of {anchor_n} title matches)"
     query = {
