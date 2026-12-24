@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
@@ -12,6 +12,9 @@ import { nameOf } from '../lib/categories.js'
 import { num, compact, authorsShort, arxivUrl } from '../lib/format.js'
 import { journey, remember } from '../lib/journey.js'
 import { llmState, AI } from '../lib/llm.js'
+import { paperItem } from '../lib/library.js'
+import { setTitle } from '../lib/title.js'
+import SaveButton from '../components/SaveButton.vue'
 import QueryInspector from '../components/QueryInspector.vue'
 import ImportanceBadge from '../components/ImportanceBadge.vue'
 import ShiftCard from '../components/ShiftCard.vue'
@@ -47,6 +50,7 @@ const GRID_L = 52, GRID_R = 16 // 圖表左右留白；時期條與年份按鈕�
 const isAuthor = computed(() => props.type === 'author')
 const entity = computed(() => data.value?.entity ?? {})
 const name = computed(() => (isAuthor.value ? entity.value.label || '作者' : nameOf(props.id) || props.id))
+const saveItem = computed(() => ({ kind: props.type, key: props.id, label: isAuthor.value ? name.value : props.id }))
 const minCompare = computed(() => entity.value.compare_min_papers ?? 20)
 
 // 後端只回有論文的年份；中間的空缺補 0 篇，橫軸的間距才等於實際年數
@@ -117,8 +121,8 @@ const option = computed(() => {
   const eraBands = shownEras.value.map((e, i) => (i % 2 ? [{ xAxis: String(e.from), itemStyle: { color: c.lineStrong, opacity: 0.28 } }, { xAxis: String(e.to) }] : null)).filter(Boolean)
   const sel = year.value ? [[{ xAxis: String(year.value), itemStyle: { color: c.band, opacity: 0.9 } }, { xAxis: String(year.value) }]] : []
   const mark = { silent: true, data: [...eraBands, ...sel] }
-  const axisX = (i, show) => ({ type: 'category', gridIndex: i, data: xs, axisTick: { show: false }, axisLine: { lineStyle: { color: c.axis } }, axisLabel: { show, color: c.mute, fontSize: 11, formatter: (v) => (years.value.find((y) => String(y.year) === v)?.incomplete ? v + '*' : v) } })
-  const axisY = (i, name, fmt) => ({ type: 'value', gridIndex: i, name, nameTextStyle: { color: c.mute, fontSize: 11, align: 'left', padding: [0, 0, 0, -38] }, splitNumber: 3, axisLabel: { show: !!fmt, color: c.mute, fontSize: 11, formatter: fmt }, splitLine: { lineStyle: { color: c.grid } } })
+  const axisX = (i, show) => ({ type: 'category', gridIndex: i, data: xs, axisTick: { show: false }, axisLine: { lineStyle: { color: c.axis } }, axisLabel: { show, color: c.mute, fontSize: 12, formatter: (v) => (years.value.find((y) => String(y.year) === v)?.incomplete ? v + '*' : v) } })
+  const axisY = (i, name, fmt) => ({ type: 'value', gridIndex: i, name, nameTextStyle: { color: c.mute, fontSize: 12, align: 'left', padding: [0, 0, 0, -38] }, splitNumber: 3, axisLabel: { show: !!fmt, color: c.mute, fontSize: 12, formatter: fmt }, splitLine: { lineStyle: { color: c.grid } } })
   return {
     animationDuration: 300,
     textStyle: { fontFamily: 'inherit' },
@@ -294,16 +298,27 @@ function pickEra(i) {
 // 只在顯示的年份或時期真的變了才重設（換選定年份不重設）
 watch(() => yearNums.value.join(',') + '|' + shownEras.value.map((e) => `${e.from}-${e.to}`).join(','), defaultCompare)
 
+let alive = true // 載入期間離開這一頁的話，不要再改下一頁的網址、標題與麵包屑
+onUnmounted(() => { alive = false })
 async function load() {
   error.value = false
   try {
-    data.value = await api.timeline(props.type, props.id, textMode.value)
+    const d = await api.timeline(props.type, props.id, textMode.value)
+    if (!alive) return
+    data.value = d
     checkText()
     setJourney()
-    const qy = Number(route.query.year)
-    const init = years.value.some((y) => y.year === qy) ? qy : top3.value[0]?.year ?? years.value.at(-1)?.year
-    if (init) { if (qy !== init) router.replace({ query: { ...route.query, year: init } }); else loadYear(init) }
+    setTitle(`${isAuthor.value ? name.value : props.id} 時間軸`)
+    syncYear()
   } catch (e) { error.value = true }
+}
+// 依網址選年份；沒有指定，或不在顯示的範圍內時，選轉向倍數最大的完整年份
+function syncYear() {
+  const want = Number(route.query.year)
+  const y = years.value.some((v) => v.year === want) ? want : top3.value[0]?.year ?? years.value.at(-1)?.year
+  if (!y) return
+  if (y !== want) router.replace({ query: { ...route.query, year: y } })
+  else if (y !== year.value) loadYear(y)
 }
 // 詞表不存在（類別太大又沒有預先建好）時後端退回標題模式：把切換鈕切回「標題」並說明
 function checkText() {
@@ -326,18 +341,18 @@ watch(textMode, async (m) => {
     if (cmpState.value === 'done') runCompare()
   } catch (e) { textNote.value = '切換失敗，請再試一次。' } finally { textPending.value = false }
 })
-watch(() => route.query.year, (v) => { const y = Number(v); if (data.value && y && y !== year.value && years.value.some((k) => k.year === y)) loadYear(y) })
+watch(() => [route.query.year, route.query.from, route.query.to], () => { if (data.value && route.params.id === props.id) syncYear() })
 onMounted(load)
 </script>
 <template>
-  <div v-if="error" class="panel state"><b>{{ isAuthor ? '作者' : id }}時間軸載入失敗</b>{{ isAuthor ? '找不到這位作者，或作者索引尚未建立' : '類別不存在或後端未啟動' }}。
+  <div v-if="error" class="panel state"><b>{{ isAuthor ? '作者' : id + ' ' }}時間軸載入失敗</b>{{ isAuthor ? '找不到這位作者，或作者索引尚未建立' : '類別不存在或後端未啟動' }}。
     <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" @click="load">重試</button><router-link to="/" class="btn quiet">回首頁</router-link></div>
   </div>
   <div v-else-if="!data" class="stack"><div class="sk" style="height:58px;max-width:520px"></div><div class="sk" style="height:430px"></div></div>
   <div v-else class="stack">
     <header class="ehead">
       <div>
-        <h1>{{ name }} <span v-if="!isAuthor" class="code">{{ id }}</span></h1>
+        <div class="name"><h1>{{ name }} <span v-if="!isAuthor" class="code">{{ id }}</span></h1><SaveButton :item="saveItem" :what="isAuthor ? '作者' : '類別'" /></div>
         <div class="mute num sub">
           <span>{{ num(total) }} 篇</span><span>{{ allYears[0]?.year }}–{{ allYears.at(-1)?.year }}</span>
           <span v-if="peak">論文數高峰 {{ peak.year }} 年</span>
@@ -353,7 +368,7 @@ onMounted(load)
 
     <div v-if="range" class="panel row" style="padding:8px 16px" data-testid="range-note">
       <span>只顯示 {{ range[0] }}–{{ range[1] }}</span>
-      <router-link :to="{ path: route.path }" class="btn quiet sm">全部年份</router-link>
+      <router-link :to="{ query: { ...route.query, from: undefined, to: undefined } }" class="btn quiet sm">全部年份</router-link>
     </div>
 
     <section class="panel">
@@ -393,14 +408,14 @@ onMounted(load)
         <span><template v-if="incompleteYears.length">* {{ incompleteYears.join('、') }} 年資料不完整，論文數偏低。</template></span>
         <details class="tbl">
           <summary>以表格檢視</summary>
-          <table class="data num">
+          <div class="scroll"><table class="data num">
             <thead><tr><th>年份</th><th>論文數</th><th>年增</th><th>轉向程度</th><th>倍數</th><th>p 值</th><th class="tt">用詞變化</th></tr></thead>
             <tbody><tr v-for="y in years" :key="y.year">
               <td>{{ y.year }}{{ y.incomplete ? '*' : '' }}</td><td>{{ num(y.count) }}</td><td>{{ yoyOf(y) != null ? fmtYoy(yoyOf(y)) : '—' }}</td>
               <td>{{ y.shift ? LEVEL[levelOf(y.shift)] : '—' }}</td><td>{{ y.shift ? y.shift.ratio.toFixed(2) + '×' : '—' }}</td>
               <td>{{ y.shift ? fmtP(y.shift.p).replace('p ', '') : '—' }}</td><td class="tt"><TermsText v-if="termsText(y.shift?.terms)" :terms="y.shift.terms" :abs="y.shift.abstract_terms" /><template v-else>—</template></td>
             </tr></tbody>
-          </table>
+          </table></div>
         </details>
       </div>
     </section>
@@ -431,7 +446,7 @@ onMounted(load)
                 <span class="rank">{{ i + 1 }}</span>
                 <div>
                   <router-link :to="`/vertical/${p.row}`" class="paper-title">{{ p.title }}</router-link>
-                  <div class="paper-meta">{{ authorsShort(p.authors) }}・{{ p.v1 }}</div>
+                  <div class="paper-meta">{{ authorsShort(p.authors) }}・<span class="nb">{{ p.v1 }}</span></div>
                   <div class="paper-foot">
                     <ImportanceBadge :importance="p.importance" />
                     <span class="simbar" title="與當年主題重心的相似度"><i><b :style="{ width: Math.round(Math.max(0, Math.min(1, p.similarity)) * 100) + '%' }"></b></i>相似度 {{ p.similarity.toFixed(2) }}</span>
@@ -439,6 +454,7 @@ onMounted(load)
                     <span class="links"><a :href="arxivUrl(p.arxiv_id)" target="_blank" rel="noopener">arXiv ↗</a><router-link :to="`/vertical/${p.row}`">查前後研究 →</router-link></span>
                   </div>
                 </div>
+                <SaveButton :item="paperItem(p)" />
               </div>
             </article>
           </div>
@@ -502,6 +518,7 @@ onMounted(load)
 </template>
 <style scoped>
 .ehead { display:flex; justify-content:space-between; align-items:flex-end; gap:14px 24px; flex-wrap:wrap }
+.name { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px }
 .code { font-family:var(--mono); font-size:16px; font-weight:500; color:var(--mute); margin-left:4px }
 .sub { display:flex; flex-wrap:wrap; gap:2px 16px; margin-top:4px; font-size:13.5px }
 .sub .chip { margin-left:4px }
@@ -511,7 +528,7 @@ onMounted(load)
 .sw.moderate { opacity:.6 }
 .sw.stable { opacity:.3 }
 .sw.dash { width:14px; height:0; border-radius:0; border-top:1.5px dashed var(--mute); background:none; vertical-align:3px }
-.tri { color:var(--series-shift); font-size:11px }
+.tri { color:var(--series-shift); font-size:12px }
 .text-mode { gap:8px }
 .chart { width:100%; height:296px }
 /* 年份按鈕就是圖的橫軸：左右留白與圖表相同，每格寬度等於一根長條 */
@@ -523,14 +540,15 @@ onMounted(load)
 .yr:hover { background:var(--surface-2); color:var(--ink) }
 .yr[aria-pressed="true"] { background:var(--ink); color:var(--surface); font-weight:700 }
 .steps { position:absolute; left:0; top:2px; display:flex }
-.steps button { width:22px; height:24px; border:0; background:none; color:var(--ink-2); font-size:17px; line-height:1; padding:0; border-radius:4px }
+.steps button { width:24px; height:24px; border:0; background:none; color:var(--ink-2); font-size:17px; line-height:1; padding:0; border-radius:4px }
 .steps button:hover { background:var(--surface-2) } .steps button:disabled { opacity:.3 }
-.tbl { text-align:right }
+.tbl { text-align:right; min-width:0; max-width:100% } .tbl .scroll { overflow-x:auto }
 .tbl summary { cursor:pointer }
 .tbl table { margin-top:8px; min-width:360px }
-.tbl .tt { text-align:left; max-width:280px }
+.tbl th, .tbl td { white-space:nowrap }
+.tbl .tt { text-align:left; min-width:200px; max-width:280px; white-space:normal }
 .split { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:28px; align-items:start; margin-top:28px }
-.yhead { display:flex; justify-content:space-between; align-items:center; gap:12px }
+.yhead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 12px }
 .yleft { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 14px }
 .shift-line { margin-top:2px; font-size:14.5px; color:var(--ink-2) }
 .shift-line b { color:var(--ink) }

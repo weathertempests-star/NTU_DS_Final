@@ -69,8 +69,11 @@ const yt = computed(() => {
   return out
 })
 const tip = computed(() => {
-  const n = nodes.value.find((p) => p.row === props.hot) 
+  const n = nodes.value.find((p) => p.row === props.hot)
   if (!n) return null
+  if (W.value < 680) { // 點的左右放不下提示框（最寬 300 px）：改放在上方或下方，左右不超出圖
+    return { n, style: { left: Math.max(0, Math.min(n.x - 150, W.value - 300)) + 'px', ...(n.y > H / 2 ? { bottom: H - n.y + n.r + 8 + 'px' } : { top: n.y + n.r + 8 + 'px' }) } }
+  }
   const right = n.x > W.value - 330
   return { n, style: { left: right ? 'auto' : n.x + n.r + 10 + 'px', right: right ? W.value - n.x + n.r + 10 + 'px' : 'auto', top: Math.min(n.y - 14, H - 96) + 'px' } }
 })
@@ -88,7 +91,7 @@ const tip = computed(() => {
         <g v-for="n in nodes" :key="n.row" class="pt" :class="[n.side, { hot: hot === n.row, sel: sel === n.row, ev: n.ev }]" tabindex="0" role="button"
            :aria-label="`${n.title}，${n.v1}，相似度 ${n.similarity.toFixed(2)}${n.ev ? '，有引用證據' : ''}`"
            @mouseenter="emit('hover', n.row)" @mouseleave="emit('hover', null)" @focus="emit('hover', n.row)" @blur="emit('hover', null)"
-           @click="emit('pick', n.row)" @keydown.enter="emit('pick', n.row)">
+           @click="emit('pick', n.row)" @keydown.enter="emit('pick', n.row)" @keydown.space.prevent="emit('pick', n.row)">
           <circle :cx="n.x" :cy="n.y" :r="Math.max(13, n.r + 4)" class="hit" />
           <circle :cx="n.x" :cy="n.y" :r="n.r" class="dot" />
           <text v-if="n.lab" :x="n.lab.x" :y="n.lab.y" :text-anchor="n.lab.anchor" class="lab">{{ n.name }}</text>
@@ -117,7 +120,7 @@ figcaption svg { vertical-align:-1px; margin-right:5px }
 .k { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:-1px }
 .k.before { background:var(--past) } .k.after { background:var(--next) } .k.open { border:2px solid var(--mute) }
 .ax { stroke:var(--axis) } .grid { stroke:var(--grid) }
-.tk { font-size:11.5px; fill:var(--mute); font-variant-numeric:tabular-nums }
+.tk { font-size:12px; fill:var(--mute); font-variant-numeric:tabular-nums }
 .seedline { stroke:var(--ink); stroke-width:1; stroke-dasharray:3 4; opacity:.45 }
 .seed { fill:var(--ink); stroke:var(--surface); stroke-width:2 }
 .seedlab { font-size:12.5px; font-weight:700; fill:var(--ink) }

@@ -5,6 +5,7 @@ import SearchBox from '../components/SearchBox.vue'
 import MiniTimeline from '../components/MiniTimeline.vue'
 import { nameOf, groupOf, FEATURED, FEATURED_AUTHORS } from '../lib/categories.js'
 import { num, compact } from '../lib/format.js'
+import { library, linkOf } from '../lib/library.js'
 
 const box = ref(null)
 const all = ref(null)
@@ -35,6 +36,8 @@ const grouped = computed(() => {
   for (const c of all.value ?? []) (g[groupOf(c.label)] ??= []).push(c)
   return Object.entries(g).sort((a, b) => b[1].reduce((s, c) => s + c.count, 0) - a[1].reduce((s, c) => s + c.count, 0))
 })
+const KIND = { paper: '論文', author: '作者', category: '類別', search: '搜尋條件' }
+const recent = computed(() => library.items.slice(0, 6))
 const tick = (y) => ((y - FROM + 0.5) / (TO - FROM + 1)) * 100 + '%'
 </script>
 <template>
@@ -46,6 +49,13 @@ const tick = (y) => ((y - FROM + 0.5) / (TO - FROM + 1)) * 100 + '%'
       <span class="mute">範例</span>
       <button v-for="s in EXAMPLES" :key="s" class="chip" type="button" @click="box.fill(s)">{{ s }}</button>
     </div>
+  </section>
+
+  <section v-if="recent.length" class="sec saves" data-testid="recent-saves">
+    <div class="spread"><h2>最近收藏</h2><router-link to="/library" class="small">全部收藏 →</router-link></div>
+    <ul>
+      <li v-for="i in recent" :key="i.kind + i.key"><router-link :to="linkOf(i) ?? '/library'"><span class="chip">{{ KIND[i.kind] }}</span><span class="t">{{ i.kind === 'category' ? `${i.label} ${nameOf(i.key)}` : i.label }}</span></router-link></li>
+    </ul>
   </section>
 
   <section class="sec">
@@ -83,7 +93,7 @@ const tick = (y) => ((y - FROM + 0.5) / (TO - FROM + 1)) * 100 + '%'
     <div v-else-if="!all" class="sk" style="height:220px;margin-top:12px"></div>
     <div v-else-if="!showAll" class="cats">
       <router-link v-for="c in top" :key="c.label" :to="`/timeline/category/${c.label}`" class="cat">
-        <code>{{ c.label }}</code><span class="cn">{{ nameOf(c.label) || groupOf(c.label) }}</span>
+        <code :title="c.label">{{ c.label }}</code><span class="cn">{{ nameOf(c.label) || groupOf(c.label) }}</span>
         <span class="cb"><i :style="{ width: (c.count / maxCount) * 100 + '%' }"></i></span><span class="num cc">{{ compact(c.count) }}</span>
       </router-link>
     </div>
@@ -92,7 +102,7 @@ const tick = (y) => ((y - FROM + 0.5) / (TO - FROM + 1)) * 100 + '%'
         <h3>{{ g }} <span class="mute">{{ list.length }}</span></h3>
         <div class="cats">
           <router-link v-for="c in list" :key="c.label" :to="`/timeline/category/${c.label}`" class="cat">
-            <code>{{ c.label }}</code><span class="cn">{{ nameOf(c.label) }}</span>
+            <code :title="c.label">{{ c.label }}</code><span class="cn">{{ nameOf(c.label) }}</span>
             <span class="cb"><i :style="{ width: (c.count / maxCount) * 100 + '%' }"></i></span><span class="num cc">{{ compact(c.count) }}</span>
           </router-link>
         </div>
@@ -105,8 +115,11 @@ const tick = (y) => ((y - FROM + 0.5) / (TO - FROM + 1)) * 100 + '%'
 .hero h1 { font-size:40px; line-height:1.25; font-weight:700 }
 .lead { color:var(--ink-2); font-size:16px; margin:12px 0 22px }
 .ex { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:12px }
-.ex .mute { font-size:12.5px; margin-right:2px }
+.ex .mute { font-size:12.5px; margin-right:2px } .ex .chip { padding:3px 11px; font-size:13px }
 .sec { margin-top:52px }
+.saves ul { list-style:none; margin:8px 0 0; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 36px }
+.saves a { display:flex; align-items:center; gap:10px } .saves li a { padding:8px 0; border-top:1px solid var(--line); color:var(--ink) }
+.saves li a:hover { text-decoration:none; color:var(--accent) } .saves .t { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .legend { display:flex; flex-wrap:wrap; gap:4px 16px }
 .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px }
 .sw.count { background:var(--series-count) } .sw.major { background:var(--series-shift) }
@@ -117,13 +130,13 @@ const tick = (y) => ((y - FROM + 0.5) / (TO - FROM + 1)) * 100 + '%'
 .mhead b { display:block; line-height:1.4 }
 .mhint { font-size:13.5px; color:var(--ink-2) }
 .maxis { padding-top:5px; padding-bottom:9px }
-.ticks { position:relative; height:16px; font-size:11.5px; color:var(--mute) }
+.ticks { position:relative; height:17px; font-size:12px; color:var(--mute) }
 .ticks i { position:absolute; font-style:normal; transform:translateX(-50%) }
 .agrid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0 28px; margin-top:8px }
 .arow { display:flex; flex-direction:column; padding:10px 0; border-top:1px solid var(--line-strong); color:var(--ink) }
 .arow:hover { text-decoration:none } .arow:hover b { color:var(--accent) }
 .cats { columns:3; column-gap:36px; margin-top:10px }
-.cat { display:grid; grid-template-columns:112px minmax(0,1fr) 54px 44px; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); color:var(--ink); break-inside:avoid; font-size:13.5px }
+.cat { display:grid; grid-template-columns:138px minmax(0,1fr) 54px 44px; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); color:var(--ink); break-inside:avoid; font-size:13.5px }
 .cat:hover { text-decoration:none } .cat:hover code, .cat:hover .cn { color:var(--accent) }
 .cat code { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .cn { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--ink-2) }
@@ -131,9 +144,11 @@ const tick = (y) => ((y - FROM + 0.5) / (TO - FROM + 1)) * 100 + '%'
 .cc { text-align:right; color:var(--mute); font-size:12.5px }
 .grp { margin-top:22px }
 @media (max-width:1100px) { .cats { columns:2 } .agrid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+@media (max-width:700px) { .ex { gap:8px } .ex .chip { padding:5px 11px; font-size:13px } }
+@media (max-width:480px) { .cat { grid-template-columns:auto minmax(0,1fr) auto } .cat .cb { display:none } }
 @media (max-width:820px) {
   .hero { padding-top:20px } .hero h1 { font-size:29px } .br { display:none }
   .mrow, .maxis { grid-template-columns:minmax(0,1fr); gap:6px; padding:12px 14px } .maxis span:not(.ticks) { display:none }
-  .cats { columns:1 }
+  .cats { columns:1 } .saves ul { grid-template-columns:minmax(0,1fr) }
 }
 </style>

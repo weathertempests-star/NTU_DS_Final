@@ -14,7 +14,7 @@ export function detex(s) {
 // 作者太多時只顯示前幾位；括號裡的單位先拿掉
 export function authorsShort(s, max = 4) {
   const clean = detex(s).replace(/\s*\([^)]*\)/g, '')
-  const parts = clean.split(/,\s*|\s+and\s+/).map((x) => x.trim()).filter(Boolean)
+  const parts = clean.split(/,\s*(?:and\s+)?|\s+and\s+/).map((x) => x.trim()).filter(Boolean)
   return parts.length <= max ? parts.join('、') : parts.slice(0, max).join('、') + ` 等 ${parts.length} 人`
 }
 // 與種子的時間差，例如「早 2 年 10 個月」

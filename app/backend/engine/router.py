@@ -205,6 +205,47 @@ class RouterEngine:
         r, s = self.exact_rows(q, q64, cand, k)
         return self._result(r, s, eligible, t0, f"pca{self.P.shape[1]}")
 
+    def search_many(self, queries: np.ndarray, flt: dict | None, k: int) -> list[SearchResult]:
+        """同一個 filter 查多個向量，每個查詢的路線與精排方式都和 `search` 相同。
+
+        符合的列只算一次，壓縮向量也只掃一遍（矩陣乘矩陣，各查詢共用同一次記憶體讀取，那是主要成本）。
+        `latency_ms` 是整批時間的平均。
+        """
+        t0 = time.perf_counter()
+        Q = np.asarray(queries, dtype=np.float32)
+        norms = np.array([np.linalg.norm(q) for q in Q], dtype=np.float32)      # 逐列算，與 search 的捨入相同
+        self.ensure_started()
+        if len(Q) < 2 or int(k) <= 0 or not self.ready or not np.all(np.isfinite(norms) & (norms > 0)):
+            return [self.search(q, flt, k) for q in Q]
+        store, k = self.store, int(k)
+        Q = np.ascontiguousarray(Q / norms[:, None], dtype=np.float32)
+        elig = eligible_rows(store, flt)
+        eligible = store.n if elig is None else int(len(elig))
+        R = max(self.rerank, RERANK_PER_K * k)
+        if eligible <= max(self.exact_below, EXACT_PER_R * R):
+            pools, path = [elig] * len(Q), "exact"
+        else:
+            pools, path = self._candidates_many(Q @ self.P, elig, R), f"pca{self.P.shape[1]}"
+        found = [self.exact_rows(q, q.astype(np.float64), rows, k) for q, rows in zip(Q, pools)]
+        ms = (time.perf_counter() - t0) * 1000 / len(Q)
+        return [SearchResult(r.astype(np.int64, copy=False), s, eligible, ms, f"router/{path}") for r, s in found]
+
+    def _candidates_many(self, qz: np.ndarray, elig: np.ndarray | None, r: int) -> list[np.ndarray]:
+        """`candidates` 的多查詢版：qz 是 (m, dims)，回傳每個查詢壓縮分數前 r 名的列（遞增）。"""
+        Z = self.Z
+        lo, hi = (0, len(Z)) if elig is None else (int(elig[0]), int(elig[-1]) + 1)
+        rows = None
+        if elig is None or len(elig) >= DENSE_RATIO * (hi - lo):
+            S = qz @ Z[lo:hi].T
+            if elig is not None and len(elig) < hi - lo:
+                out = np.ones(hi - lo, dtype=bool)          # 不符合條件的列給 -inf；符合的筆數遠多於 r，不會被選到
+                out[elig - lo] = False
+                S[:, np.flatnonzero(out)] = -np.inf
+        else:
+            S, rows = qz @ Z[elig].T, elig
+        tops = [np.argpartition(s, len(s) - r)[len(s) - r:] for s in S]
+        return [np.sort(t + lo if rows is None else rows[t]).astype(np.int64, copy=False) for t in tops]
+
     def info(self) -> dict:
         return {"status": self.status, "error": self.error, "build_s": self.build_s,
                 "dims": self.dims, "explained_variance": self.explained, "rerank": self.rerank,

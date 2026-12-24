@@ -2,12 +2,16 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import SearchBox from './components/SearchBox.vue'
+import AccountMenu from './components/AccountMenu.vue'
+import NoticeBar from './components/NoticeBar.vue'
 import { isDark, toggleTheme } from './lib/theme.js'
 import { journey, titleOf } from './lib/journey.js'
+import { startLibrary } from './lib/library.js'
 
+startLibrary()
 const route = useRoute()
-// 首頁與搜尋頁自己就有搜尋框，頂列不重複放
-const showSearch = computed(() => route.path !== '/' && route.path !== '/search')
+// 首頁與搜尋頁自己就有搜尋框，登入相關頁面不需要，頂列都不放
+const showSearch = computed(() => route.path !== '/' && route.path !== '/search' && !route.meta.plain)
 // 目前位置：類別或作者 › 年份 › 種子論文
 const crumbs = computed(() => {
   const out = []
@@ -39,9 +43,10 @@ const crumbs = computed(() => {
         <span class="brand-name">研究時間軸探索器</span>
       </router-link>
       <SearchBox v-if="showSearch" />
-      <button class="icon-btn push" @click="toggleTheme" :aria-label="isDark ? '淺色模式' : '深色模式'" :title="isDark ? '淺色模式' : '深色模式'" data-testid="theme-toggle">
-        <svg v-if="isDark" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
-        <svg v-else width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.5 9.5A5.8 5.8 0 0 1 6.5 2.5a5.8 5.8 0 1 0 7 7z"/></svg>
+      <AccountMenu />
+      <button class="icon-btn" @click="toggleTheme" :aria-label="isDark ? '淺色模式' : '深色模式'" :title="isDark ? '淺色模式' : '深色模式'" data-testid="theme-toggle">
+        <svg v-if="isDark" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
+        <svg v-else aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.5 9.5A5.8 5.8 0 0 1 6.5 2.5a5.8 5.8 0 1 0 7 7z"/></svg>
       </button>
     </div>
   </header>
@@ -53,6 +58,7 @@ const crumbs = computed(() => {
         <router-link v-else :to="c.to" :title="c.text">{{ c.text }}</router-link>
       </template>
     </nav>
-    <router-view :key="$route.path" />
+    <router-view :key="$route.meta.key ?? $route.path" />
   </main>
+  <NoticeBar />
 </template>

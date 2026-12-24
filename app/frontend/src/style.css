@@ -4,7 +4,7 @@
    三個系列色以 dataviz 的 validate_palette 檢查過（淺色 #fff、深色 #171a1f 底）。 */
 :root {
   color-scheme: light;
-  --bg:#f7f8fa; --surface:#ffffff; --surface-2:#f2f4f7; --ink:#16202b; --ink-2:#465361; --mute:#667381;
+  --bg:#f7f8fa; --surface:#ffffff; --surface-2:#f2f4f7; --ink:#16202b; --ink-2:#465361; --mute:#5f6c79;
   --line:#e3e7ec; --line-strong:#c8cfd8;
   --accent:#1f5fb4; --accent-ink:#ffffff; --accent-soft:#e9f0fa; --accent-line:#b7cdeb;
   --past:#2a6fc9; --past-soft:#e8f0fb; --next:#0c8a78; --next-soft:#e3f3f0; --next-ink:#0a6e60;
@@ -64,10 +64,8 @@ code { font-family:var(--mono); font-size:12.5px }
 .brand { display:flex; align-items:center; gap:9px; font-weight:700; color:var(--ink); white-space:nowrap }
 .brand:hover { text-decoration:none }
 .topbar .sbox { flex:1; max-width:620px }
-.topbar .push { margin-left:auto }
 .crumbs { display:flex; align-items:center; gap:7px; font-size:13px; color:var(--mute); min-width:0; margin-bottom:14px }
-.crumbs a, .crumbs span.cur { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:420px }
-.crumbs .sep { opacity:.6 }
+.crumbs a, .crumbs span.cur { padding:2px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:420px } .crumbs a { flex:none; max-width:min(420px,40vw) }
 .crumbs span.cur { color:var(--ink-2) }
 main { max-width:var(--wide); margin:0 auto; padding:20px 24px 120px }
 
@@ -93,21 +91,25 @@ a.btn:hover { text-decoration:none }
 .btn:disabled { opacity:.45; cursor:not-allowed }
 .icon-btn { width:34px; height:34px; flex:none; display:grid; place-items:center; border-radius:var(--radius-sm); border:1px solid var(--line); background:var(--surface); color:var(--ink-2) }
 .icon-btn:hover { background:var(--surface-2) }
-.link-btn { border:0; background:none; padding:0; color:var(--accent); font-size:inherit; font-weight:600 }
+/* 小字的按鈕與連結：留白用負邊界抵銷，位置不變，但可點的高度至少 24px */
+.link-btn, summary, .paper-foot a:not(.chip) { padding:3px 0; margin-top:-3px; margin-bottom:-3px }
+a.chip, button.chip { position:relative } a.chip::after, button.chip::after { content:''; position:absolute; inset:-3px 0 }
+.link-btn { border:0; background:none; color:var(--accent); font-size:inherit; font-weight:600 }
 .link-btn:hover { text-decoration:underline }
 
 .input { width:100%; padding:9px 12px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); font:inherit; background:var(--surface); color:var(--ink) }
-.input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft) }
-.input::placeholder { color:var(--mute) }
+.input:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:var(--accent) }
+.input::placeholder { color:var(--mute) } .input:placeholder-shown { text-overflow:ellipsis }
 .input.bad { border-color:var(--bad) }
 .bad-text { color:var(--bad) }
 
-.seg { display:inline-flex; border:1px solid var(--line-strong); border-radius:var(--radius-sm); overflow:hidden; background:var(--surface) }
+.seg { display:inline-flex; flex:none; max-width:100%; border:1px solid var(--line-strong); border-radius:var(--radius-sm); overflow:hidden; background:var(--surface) }
 .seg button { border:0; border-left:1px solid var(--line); background:transparent; padding:5px 12px; font-size:13.5px; color:var(--ink-2); white-space:nowrap }
 .seg button:first-child { border-left:0 }
 .seg button:hover { background:var(--surface-2) }
 .seg button[aria-pressed="true"] { background:var(--ink); color:var(--surface); font-weight:600 }
 .seg button:focus-visible { outline-offset:-3px }
+.seg button[aria-pressed="true"]:focus-visible { outline-color:var(--surface) }
 .seg.sm button { padding:3px 10px; font-size:12.5px }
 
 .chip { display:inline-flex; align-items:center; gap:5px; font-size:12px; line-height:1.6; padding:0 8px; border-radius:4px; background:var(--surface-2); color:var(--ink-2); border:1px solid transparent; white-space:nowrap }
@@ -115,11 +117,11 @@ button.chip:hover, a.chip:hover { background:var(--accent-soft); color:var(--acc
 .chip.accent { background:var(--accent-soft); color:var(--accent) }
 .chip.good { background:var(--good-soft); color:var(--good); font-weight:600 }
 .chip.plain { background:transparent; border-color:var(--line) }
-.chip.code { font-family:var(--mono); font-size:11.5px }
+.chip.code { font-family:var(--mono) }
 /* 加入摘要後才出現的轉變詞（用詞依據：標題＋摘要） */
 .from-abs { text-decoration:underline dotted; text-decoration-thickness:1.5px; text-underline-offset:3px }
 .chip.from-abs { border-style:dashed; border-color:var(--line-strong) }
-.cite { display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 4px; margin:0 1px; border-radius:4px; font-size:11px; font-weight:700; background:var(--accent-soft); color:var(--accent); border:0; vertical-align:2px; cursor:pointer }
+.cite { display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 4px; margin:0 1px; border-radius:4px; font-size:12px; font-weight:700; background:var(--accent-soft); color:var(--accent); border:0; vertical-align:2px; cursor:pointer }
 .cite:hover, .cite.on { background:var(--accent); color:var(--accent-ink) }
 
 /* 論文清單：同一面板內以細線分隔的列 */
@@ -132,11 +134,11 @@ button.chip:hover, a.chip:hover { background:var(--accent-soft); color:var(--acc
 @keyframes flash { 0%,45% { background:var(--accent-soft); box-shadow:inset 3px 0 0 var(--accent) } }
 .paper.dim { opacity:.55 }
 .paper.dim:hover { opacity:1 }
-.paper-in { display:grid; grid-template-columns:22px minmax(0,1fr); gap:0 10px }
+.paper-in { display:grid; grid-template-columns:22px minmax(0,1fr) auto; gap:0 10px }
 .rank { font-size:13px; font-variant-numeric:tabular-nums; color:var(--mute); line-height:1.5; text-align:right }
-.paper-title { font-family:var(--serif); font-size:17px; font-weight:600; color:var(--ink); line-height:1.35; overflow-wrap:anywhere }
+.paper-title { font-family:var(--serif); font-size:17px; font-weight:600; color:var(--ink); line-height:1.42; overflow-wrap:anywhere }
 a.paper-title:hover, button.paper-title:hover { color:var(--accent); text-decoration:none }
-button.paper-title { border:0; background:none; padding:0; text-align:left }
+button.paper-title { min-height:24px; border:0; background:none; padding:0; text-align:left }
 .paper-meta { color:var(--mute); font-size:13px; margin-top:2px }
 .paper-foot { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; margin-top:6px; font-size:12.5px; color:var(--mute) }
 .simbar { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--mute); white-space:nowrap }
@@ -153,7 +155,7 @@ button.paper-title { border:0; background:none; padding:0; text-align:left }
 .sk { border-radius:6px; background:linear-gradient(90deg,var(--line) 25%,var(--surface-2) 37%,var(--line) 63%); background-size:400% 100%; animation:sk 1.4s ease infinite }
 @keyframes sk { 0% { background-position:100% 50% } 100% { background-position:0 50% } }
 .state { text-align:center; padding:32px 16px; color:var(--mute) }
-.state b { display:block; color:var(--ink); font-size:16px; margin-bottom:4px }
+.state b, .state h1 { display:block; color:var(--ink); font-size:16px; line-height:1.6; margin-bottom:4px }
 .dots::after { content:''; animation:dots 1.4s steps(4,end) infinite }
 @keyframes dots { 0% { content:'' } 25% { content:'．' } 50% { content:'．．' } 75% { content:'．．．' } }
 
@@ -165,16 +167,26 @@ table.data th { color:var(--mute); font-weight:600 }
 .tray { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:40; background:var(--ink); color:var(--surface); border-radius:var(--radius); padding:9px 10px 9px 18px; display:flex; align-items:center; gap:14px; box-shadow:var(--shadow-lg); max-width:calc(100vw - 32px) }
 .tray .btn { background:var(--surface); color:var(--ink); border-color:transparent }
 .tray .btn.quiet { background:transparent; color:var(--surface); border-color:color-mix(in srgb,var(--surface) 40%,transparent) }
-.drawer-back { position:fixed; inset:0; background:rgba(10,14,20,.45); z-index:50 }
-.drawer { position:fixed; top:0; right:0; bottom:0; width:min(560px,100vw); background:var(--surface); z-index:51; box-shadow:var(--shadow-lg); display:flex; flex-direction:column }
+.drawer { inset:0 0 0 auto; width:min(560px,100vw); max-width:none; height:100%; max-height:none; margin:0; padding:0; border:0; background:var(--surface); color:var(--ink); box-shadow:var(--shadow-lg); animation:slide .22s ease }
+.drawer::backdrop { background:rgba(10,14,20,.45) }
+@keyframes slide { from { transform:translateX(100%) } }
+.drawer-in { display:flex; flex-direction:column; height:100% }
 .drawer-head { padding:14px 20px; border-bottom:1px solid var(--line) }
-.drawer-body { padding:18px 20px; overflow:auto; flex:1 }
+.drawer-body { padding:18px 20px; overflow:auto; overscroll-behavior:contain; flex:1 }
 .fade-enter-active,.fade-leave-active { transition:opacity .18s }
 .fade-enter-from,.fade-leave-to { opacity:0 }
-.slide-enter-active,.slide-leave-active { transition:transform .22s ease }
-.slide-enter-from,.slide-leave-to { transform:translateX(100%) }
 .up-enter-active,.up-leave-active { transition:transform .2s ease,opacity .2s }
 .up-enter-from,.up-leave-to { transform:translate(-50%,20px); opacity:0 }
-@media (max-width:700px) { main { padding:16px 16px 120px } .topbar-in { padding:0 16px; gap:12px } .brand-name { display:none } .paper { padding:12px 14px } .card,.panel { padding:14px } }
+@media (max-width:700px) {
+  .tray { left:16px; right:16px; transform:none; flex-wrap:wrap; justify-content:center; gap:8px } .up-enter-from,.up-leave-to { transform:translateY(20px) }
+}
+@media (max-width:700px) { main { padding:16px 16px 120px } .topbar-in { padding:0 16px; gap:12px } .brand { min-width:34px; min-height:34px; justify-content:center } .brand-name { display:none } .paper { padding:12px 14px } .card,.panel { padding:14px } }
+@media (max-width:700px) {
+  /* 小於 16px 的輸入框，iPhone 點下去時會自動放大整頁 */
+  input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea { font-size:16px !important }
+  .btn.sm, .seg.sm button { min-height:34px }
+}
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important } html { scroll-behavior:auto } }
 .nb { white-space:nowrap }
+/* 只給螢幕報讀器 */
+.sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }

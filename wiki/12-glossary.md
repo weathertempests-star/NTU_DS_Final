@@ -37,4 +37,7 @@
 | 後續發展 | Follow-up work | 縱向查詢中 v1 晚於種子的結果 |
 | 被引百分位 | `citation_normalized_percentile` | OpenAlex 依類型、年份、子領域正規化的被引百分位（0–1） |
 | OpenAlex 作者 ID | OpenAlex author ID | OpenAlex 經姓名消歧後的作者識別碼，例如 `A50…` |
+| 推薦論文 | Recommendation | 以收藏的每篇論文各做一次 filtered ANN（排除已收藏的），再合併名次 |
+| 名次合併 | Rank fusion（RRF） | 把多份排名合成一份；Reciprocal Rank Fusion 的分數是 Σ 1 ÷ (60 + 名次) |
+| 救援碼 | Recovery code | 註冊時顯示一次的代碼，忘記密碼時用來重設 |
 | 查詢檢視器 | Query inspector | 介面上顯示查詢向量來源、filter JSON、符合筆數與查詢時間的區塊 |

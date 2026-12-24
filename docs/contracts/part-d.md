@@ -6,7 +6,7 @@
 
 - Python：`.venv/bin/python`（3.12；numpy、faiss-cpu、fastapi、uvicorn、httpx、anthropic、sentence-transformers、pytest）。缺套件不要自己裝，寫在回報裡。
 - 從 repo 根目錄執行；模組路徑是 `app.backend.*`。測試：`.venv/bin/python -m pytest app/backend/tests/<你的檔案> -q`。
-- 設定一律從 `app.backend.config` 讀（`ARXIV_DATA_DIR`、`DATA_CACHE_DIR`、`DEMO_OFFLINE`、`ANTHROPIC_API_KEY`、`OPENALEX_API_KEY`、`OPENALEX_MAILTO`、`LLM_MODEL`）。
+- 設定一律從 `app.backend.config` 讀（`ARXIV_DATA_DIR`、`DATA_CACHE_DIR`、`USER_DATA_DIR`、`DEMO_OFFLINE`、`ANTHROPIC_API_KEY`、`OPENALEX_API_KEY`、`OPENALEX_MAILTO`、`LLM_MODEL`）。
 - **key 絕不可印出、寫進 log、測試、程式碼或回報。不要 `cat .env`。**
 
 ## 資料
@@ -18,7 +18,7 @@
 
 - **單元測試一律用小型資料**：測試裡設 `ARXIV_DATA_DIR=Dataset/arxiv_small`、`DATA_CACHE_DIR=app/data_cache_small`（用 `monkeypatch` 或在 import config 前設環境變數；建議做成 `conftest.py` 之外的自有 fixture，放在自己的測試檔）。
 - **全量資料很吃記憶體（向量 3.1 GiB），共用機器上多個 agent 同時載入會出事。** 要用全量資料跑任何東西，必須包在鎖裡：`flock app/data_cache/.realdata.lock <指令>`，而且每個工作包最多跑幾次做最後驗證。不要啟動超過 10 分鐘的工作，需要就寫在回報裡交給主 agent。
-- `Dataset/`、`app/data_cache*/` 不進 git。
+- `Dataset/`、`app/data_cache*/`、`app/user_data/` 不進 git。
 
 ### 衍生資料（`prepare_data.py` 產生，row i 對應 `vectors.npy` 第 i 列）
 
@@ -264,3 +264,94 @@ LLM 端點在沒有 key 或離線且無快取時回 HTTP 503 `{"detail":"llm_una
 - filter 多一個欄位：`{"authors": {"match": {"value": "A5086198262"}}}`。
 - `/llm/shift`：可帶 `entity_type`（預設 `category`，快取鍵不變）；作者用另一份提示，不影響既有快取。
 - `/search`：拼字更正後的文字才送去編碼。原本裝了 sentence-transformers 時會直接編碼拼錯的字，「atention」因此找不到 *Attention Is All You Need*。
+
+## 帳號與收藏增補（2026-12-24）
+
+程式：`app/backend/accounts/`（`db`、`security`、`users`、`library`）、`api/auth.py`、`api/library.py`、`api/saved.py`、`services/recommend.py`；前端 `src/lib/account.js`、`src/lib/library.js`。既有端點都不需要登入，行為不變。
+
+### 儲存與登入狀態
+
+- 帳號與收藏存在 `USER_DATA_DIR/accounts.sqlite`（預設 `app/user_data/`，不進 git）。這是使用者資料，不是快取，刪掉就無法復原。
+- 不收 email。密碼以 scrypt（N = 2^15、r = 8、p = 3）加鹽雜湊；session token 與救援碼只存 SHA-256；不存 IP 與完整的 User-Agent。
+- 登入狀態是 cookie `session`：HttpOnly、SameSite=Strict、Path=/api，https 時加 Secure。勾選「保持登入」為 30 天，否則閒置 12 小時失效；使用時順延。每個帳號最多 20 個 session。
+- `/auth/*`、`/library/*` 中會改資料的請求只接受同源：看 `Sec-Fetch-Site`，沒有這個標頭時比對 `Origin` 與 `Host`。不符回 403 `cross_origin`。
+- 密碼或救援碼試錯：同一帳號＋同一來源 15 分鐘 5 次、同一來源 50 次，超過回 429（附 `Retry-After`）。
+- 所有 `*_at` 都是毫秒。
+
+### 錯誤格式
+
+這兩組端點的 `detail` 是物件 `{"code", "message", "field"}`：`message` 是可直接顯示的中文，`field` 是出錯的欄位（沒有則 null）。其他端點的 `detail` 仍是字串。
+
+| 狀態碼 | code |
+|---|---|
+| 401 | `auth_required`、`bad_credentials`、`bad_recovery` |
+| 403 | `wrong_password`（已登入時再確認密碼）、`cross_origin` |
+| 404 | `unknown_session`、`unknown_item`、`unknown_list` |
+| 409 | `username_taken`、`item_removed`、`library_full`、`too_many_lists`、`list_exists` |
+| 422 | `bad_username`、`bad_display_name`、`weak_password`、`same_password`、`bad_list_name`、`note_too_long` |
+| 429 | `too_many_attempts` |
+
+### 帳號端點
+
+| 方法 | 路徑 | body → 回傳 |
+|---|---|---|
+| GET | `/auth/me` | → `{"user": null \| {"username","display_name","created_at"}}`；沒登入不是錯誤 |
+| POST | `/auth/register` | `{"username","password","display_name"?,"remember"?}` → 201 `{"user","recovery_code"}`，並登入 |
+| POST | `/auth/login` | `{"username","password","remember"}` → `{"user"}` |
+| POST | `/auth/logout` | → `{"ok": true}` |
+| POST | `/auth/recover` | `{"username","recovery_code","new_password"}` → `{"user","recovery_code"}`；舊救援碼作廢、所有裝置登出、這個裝置登入 |
+| PATCH | `/auth/me` | `{"display_name"}` → `{"user"}` |
+| POST | `/auth/password` | `{"current_password","new_password"}` → `{"signed_out"}`（被登出的其他裝置數） |
+| POST | `/auth/recovery-code` | `{"password"}` → `{"recovery_code"}`；舊的作廢 |
+| GET | `/auth/sessions` | → `[{"id","device","remember","created_at","last_seen_at","current"}]` |
+| DELETE | `/auth/sessions`、`/auth/sessions/{id}` | 登出其他裝置、登出指定裝置 |
+| POST | `/auth/delete` | `{"password"}` → `{"ok": true}`；連同收藏、清單、筆記一起刪除 |
+
+帳號 3–30 個字元（英文字母、數字、`_`、`-`、`.`，不分大小寫）；密碼 8–128 個字元，擋掉常見密碼與「與帳號相同」；顯示名稱最多 40 個字。
+
+### 收藏的格式
+
+一筆收藏以 `(kind, key)` 辨識，訪客（瀏覽器的 localStorage）與帳號用同一種格式。
+
+| kind | key | 說明 |
+|---|---|---|
+| `paper` | arXiv ID | `row` 只是提示；資料換過、列號變了時依 arXiv ID 重新對到正確的列 |
+| `author` | OpenAlex 作者 ID | |
+| `category` | 類別代碼 | |
+| `search` | JSON 陣列 `[文字, 類別 \| null, 起始年 \| null, 結束年 \| null]` | |
+
+上限：5,000 筆收藏、100 個清單、筆記 2,000 字、清單名稱 40 字。
+
+### 收藏端點（都要登入）
+
+| 方法 | 路徑 | body → 回傳 |
+|---|---|---|
+| GET | `/library` | → `{"items": [Item], "lists": [{"id","name","created_at"}]}`；`Item` = `{"kind","key","row","label","note","saved_at","lists": [清單 id]}` |
+| PUT | `/library/items` | `{"kind","key","row"?,"note"?,"lists"?,"saved_at"?,"create": true}` → `Item`；沒給的欄位維持原值。`create: false` 只更新已收藏的，不在時回 409 `item_removed` |
+| POST | `/library/items/remove` | `{"items": [{"kind","key"}]}` → `{"removed"}` |
+| POST | `/library/lists` | `{"name"}` → 201 清單 |
+| PATCH、DELETE | `/library/lists/{id}` | 改名；刪除清單（裡面的收藏留著） |
+| POST | `/library/lists/{id}/items` | `{"items","add": bool}` → `{"changed"}` |
+| POST | `/library/import` | `{"items": [Item，lists 是清單名稱],"lists": [名稱]}`（一次最多 2,000 筆）→ `{"added","updated","skipped"}`；已有筆記的不覆蓋，清單取聯集，資料裡沒有的略過 |
+
+### 收藏用的查詢（不需要登入）
+
+| 方法 | 路徑 | body → 回傳 |
+|---|---|---|
+| POST | `/saved/resolve` | `{"items": [{"kind","key","row"?}]}`（最多 200 筆）→ `{"items": [內容 \| null]}`，順序相同 |
+| POST | `/saved/recommend` | `{"seeds": [1–12 個 row],"exclude": [row],"category"?,"year_from"?,"year_to"?,"k": 20,"engine"?}` → `{"query": QueryInfo,"seeds": [{"row","title"}],"results": [Paper + {"best_rank","similarity","near": [{"row","similarity"}],"near_count"}]}` |
+
+- 推薦：每篇收藏的標題向量各做一次 filtered ANN（同一個 filter，整批查一次），再合併名次：先比在各份名單裡最好的名次（`best_rank`），相同時比 RRF 分數。`near` 是名單裡有這篇的收藏（最多 3 篇，總數是 `near_count`）。
+- 已收藏的論文寫在 filter 裡排除，不是查完再丟掉，所以收藏再多也不會讓結果變少。
+- `query` 是 QueryInfo 加上 `purpose: "recommend"`、`seeds`、`excluded`、`requested_k`、`ann_latency_ms`；`query.k` 比 `requested_k` 多 10，用於去除同名論文。
+
+### filter 多一種條件
+
+`{"not": <條件或 {"and": [...]}>}`：取補集。例：排除已收藏的論文。
+
+```json
+{"and": [
+  {"labels": {"match": {"value": "cs.CL"}}},
+  {"not": {"rows": {"match": {"any": [400371, 858497]}}}}
+]}
+```

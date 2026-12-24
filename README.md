@@ -4,6 +4,7 @@
 
 - **時間軸**：選一個類別（如 `cs.CL`）或一位作者，看每年論文數、轉向程度與每年代表論文。
 - **縱向查詢**：點一篇論文，找出它的「前人研究」（更早、語意相近）與「後續研究」（更晚、語意相近）。
+- **收藏與帳號**：收藏論文、作者、類別、搜尋條件，可加筆記、分清單、匯出 BibTeX，也可以貼上 arXiv 編號或 BibTeX 匯入，並依收藏推薦相近的論文。不登入也能用（存在瀏覽器）；註冊帳號後存在後端，換瀏覽器登入也看得到。
 - **引用證據與 AI 功能**（選用）：OpenAlex 引用資料；Claude API 的「AI 解析」（首頁查詢）、「AI 解讀」（年份轉向）、「AI 判讀關係」與「AI 草擬 related work」。介面用詞見 [docs/ui-glossary.md](docs/ui-glossary.md)。
 
 技術：後端 FastAPI（Python），前端 Vue 3 + Vite，資料全部在本機 RAM。設計細節見 [wiki/](wiki/README.md)。
@@ -147,6 +148,7 @@ cp .env.example .env
 | `OPENALEX_MAILTO` | 選填 | 你的聯絡信箱，OpenAlex 建議附上。 |
 | `ARXIV_DATA_DIR` | 預設即可 | 資料集位置，預設 `Dataset/arxiv`。 |
 | `DATA_CACHE_DIR` | 預設即可 | 衍生資料位置，預設 `app/data_cache`。 |
+| `USER_DATA_DIR` | 預設即可 | 帳號與收藏的位置，預設 `app/user_data`。這是使用者資料，刪掉就無法復原；要備份就在後端停止時複製整個資料夾。 |
 | `LLM_MODEL` | 預設即可 | Claude 模型，預設 `claude-opus-5-5`。換模型後 LLM 快取不會命中（快取鍵含模型名稱）。 |
 | `DEMO_OFFLINE` | 預設即可 | `1` = 不連網，OpenAlex 與 LLM 只讀本機快取（簡報、錄影時用，見 [Demo 模式](#demo-模式demo_offline1)）。預設 `0`。 |
 
@@ -267,7 +269,9 @@ npm run dev
 
 用瀏覽器打開 <http://localhost:5173>。前端會把 `/api` 請求轉給 `http://localhost:8000` 的後端。
 
-試用：搜尋 `cs.CL` → 點時間軸上的 2013 年 → 點一篇代表論文 → 看「前人研究」與「後續研究」。
+試用：搜尋 `cs.CL` → 點時間軸上的 2013 年 → 點一篇代表論文 → 看「前人研究」與「後續研究」。想留下的論文按標題右邊的收藏圖示，之後從右上角「收藏」整理，或看「推薦論文」。
+
+帳號是選用的：右上角「登入」→「註冊帳號」，只需要帳號與密碼，不收 email。註冊時顯示的救援碼是忘記密碼時唯一的重設方式，請存起來。
 
 ### 沒有資料集也想先看介面？
 
@@ -307,7 +311,7 @@ python -m app.backend.scripts.prepare_data Dataset/arxiv_small app/data_cache_sm
 python -m pytest app/backend -q
 ```
 
-預期結果：`327 passed, 1 skipped`（12/23）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
+預期結果：`427 passed, 1 skipped`（12/24）（skip 的是小型資料裡剛好沒有符合情境的資料，正常）。測試不會連網路，也不會花 API 費用。
 
 > 沒有建小型資料時，大部分測試會被自動 skip，不算失敗。
 
@@ -324,10 +328,10 @@ npx playwright install chromium
 
 ```bash
 npx playwright test
-# 預期：13 passed
+# 預期：38 passed
 ```
 
-**真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。前兩個測試把 demo 會點的路徑全部點過一次（另外兩個檢查論文搜尋與作者功能，不呼叫 LLM）：
+**真實後端版＝demo 快取重建工具**（會自己在 port 5198 開 Vite）。前兩個測試把 demo 會點的路徑全部點過一次（另外三個檢查論文搜尋、作者功能、收藏與帳號，不呼叫 LLM；帳號測試會建立一個 `e2e…` 帳號，最後刪除）：
 - 主路徑：cs.CL 的轉向解讀 → word2vec 縱向查詢 → AI 判讀關係 → related-work 草稿。
 - 「demo 快取」：首頁範例 chip、更多年份、建議起點卡片、*Attention Is All You Need* 種子。
 
@@ -376,8 +380,11 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 | `pip install` 找不到 `numpy` 等套件的版本 | Python 版本太舊，請用 3.11 以上（建議 3.13）。 |
 | 首頁打論文標題沒有列出論文，或 `/search` 頁顯示「後端沒有論文搜尋 API」 | 後端是更新前啟動的舊行程（`/api/search` 回 404）。關掉它重新啟動 uvicorn；若顯示「尚未建立標題索引」，執行 `python -m app.backend.scripts.build_title_index`。 |
 | uvicorn 出現 `address already in use` / `WinError 10048` | 8000 port 已被佔用（可能是另一個還開著的後端）。關掉它，或改用 `--port 8001` 並把 `app/frontend/vite.config.js` 的 proxy 目標一起改成 8001。 |
+| 登入或註冊時顯示「目前執行的後端沒有帳號功能」 | 後端是更新前啟動的舊行程。關掉它重新啟動 uvicorn。 |
+| 忘記密碼 | 登入頁選「忘記密碼」，輸入註冊時的救援碼。救援碼也遺失就無法重設，只能重新註冊。 |
+| 登入顯示「嘗試次數過多」 | 同一帳號 15 分鐘內試錯 5 次會暫停。等訊息寫的時間，或重新啟動後端（次數只記在記憶體）。 |
 | Playwright 出現 `Port 5199 is already in use`（或 5198） | 之前的 Vite 還沒關（設定用 `--strictPort`，不會自動換 port）。關掉那個終端機或程序後再跑。 |
-| 前端畫面出現「無法連線」或 API 錯誤 | 確認後端正在跑，且第 7 節的 health 檢查有回應。 |
+| 前端畫面出現「無法連線」或 API 錯誤 | 確認後端正在跑，且第 7 節的 health 檢查有回應，再按「重試」。原本就登入的話，後端起來後會自動恢復登入狀態。 |
 | 後端第一次請求時被系統砍掉、或電腦變很慢 | 記憶體不足。後端實測約佔 4 GB，請確保至少 6 GB 可用 RAM；關掉其他大型程式。 |
 | 顯示「AI 解析／解讀／判讀／草擬無法使用」 | 沒填 `ANTHROPIC_API_KEY`，或 `DEMO_OFFLINE=1` 且快取裡沒有這筆。屬於正常的降級行為。 |
 | 顯示「暫時失敗」 | Claude API 限流、連線失敗或逾時（單次 45 秒、自動重試 1 次）。按「重試」即可，功能不會被隱藏。 |
@@ -396,16 +403,18 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --thr
 │   │   ├── main.py         # 進入點：uvicorn app.backend.main:app
 │   │   ├── config.py       # 路徑與環境變數
 │   │   ├── api/            # HTTP 路由
-│   │   ├── services/       # 時間軸、縱向查詢
+│   │   ├── accounts/       # 帳號、登入狀態、收藏（SQLite）
+│   │   ├── services/       # 時間軸、縱向查詢、文字搜尋、推薦論文
 │   │   ├── engine/         # filtered search 引擎（exact、router＝filtered ANN、lexical＝標題詞索引）
 │   │   ├── data/           # 資料載入（向量、payload、索引）
 │   │   ├── openalex/       # OpenAlex 爬蟲與快取
 │   │   ├── llm/            # Claude API 與快取
-│   │   ├── scripts/        # prepare_data、make_subset、build_title_index、build_author_index、bench_router、eval_app
+│   │   ├── scripts/        # prepare_data、make_subset、build_title_index、build_author_index、bench_router、eval_app、eval_recommend
 │   │   ├── warmup.py       # demo 前暖機（python -m app.backend.warmup）
 │   │   └── tests/          # pytest
 │   ├── frontend/           # Vue 3 + Vite 前端（含 mock 與 Playwright 測試）
-│   └── data_cache/         # 衍生資料（自動產生，不進 git）
+│   ├── data_cache/         # 衍生資料（自動產生，不進 git）
+│   └── user_data/          # 帳號與收藏（自動產生，不進 git；刪掉無法復原）
 ├── Dataset/                # 資料集（自行放入，不進 git）
 ├── Term_Project_Part_II_filtered_bench.py   # Part II benchmark harness
 ├── Term_Project_Part_II_my_method.py        # Part II C 方法

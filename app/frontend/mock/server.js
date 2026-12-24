@@ -1,7 +1,8 @@
-// Mock API：回傳格式嚴格依 docs/contracts/part-d.md
+// Mock API：回傳格式嚴格依 docs/contracts/part-d.md；帳號與收藏在 accounts.js
+import { accounts } from './accounts.js'
 const imp = (c, p) => ({ cited_by_count: c, percentile: p, openalex_percentile: null, source: c == null ? 'none' : 'openalex' })
 const mk = (row, title, labels, v1, c, p) => ({
-  row, arxiv_id: `13${String(row).slice(-2)}.${String(row).slice(0, 4)}`, title,
+  row, arxiv_id: `${v1.slice(2, 4)}${v1.slice(5, 7)}.0${String(row).slice(-3)}`, title,
   authors: 'A. Author, B. Author', labels, v1, v1_ts: Date.parse(v1) / 1000,
   abstract: `${title} 的摘要（mock 資料）。`, importance: imp(c, p),
 })
@@ -24,15 +25,18 @@ const AUTHORS = [
   { id: 'A200', name: 'Adam Example', count: 6, first_year: 2019, last_year: 2020, labels: ['cs.CV'] },
 ]
 
-export function handle(method, url, body) {
+const CATEGORIES = [{ label: 'cs.CL', count: 52000 }, { label: 'cs.CV', count: 90000 }, { label: 'cs.LG', count: 120000 }]
+
+export function handle(method, url, body, cookies = '') {
   const u = new URL(url, 'http://x')
   const p = u.pathname.replace(/^\/api/, '').replace(/^\//, '/')
   const q = u.searchParams
+  const own = accounts(method, p, body, cookies, { papers: PAPERS, authors: AUTHORS, categories: CATEGORIES })
+  if (own) return own
   if (p === '/health') return ok({ status: 'ok', n: 7, engine: 'exact', offline: true })
   if (p === '/categories') {
-    const all = [{ label: 'cs.CL', count: 52000 }, { label: 'cs.CV', count: 90000 }, { label: 'cs.LG', count: 120000 }]
     const s = (q.get('q') || '').toLowerCase()
-    return ok(all.filter((c) => c.label.toLowerCase().includes(s)))
+    return ok(CATEGORIES.filter((c) => c.label.toLowerCase().includes(s)))
   }
   if (p === '/authors') {
     const s = (q.get('q') || '').toLowerCase().split(/\s+/).filter(Boolean)

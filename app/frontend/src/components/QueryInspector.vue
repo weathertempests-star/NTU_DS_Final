@@ -7,11 +7,12 @@ import { num } from '../lib/format.js'
 import { describeQuery, fmtMs } from '../lib/query.js'
 const props = defineProps({
   query: Object,
-  purpose: { type: String, default: null }, // reps | before | after
+  purpose: { type: String, default: null }, // reps | before | after | search | recommend
   context: { type: Object, default: null }, // { shown, rankBy, importanceCoverage }（見 lib/query.js）
 })
 const d = computed(() => (props.query ? describeQuery(props.query, props.purpose, props.context || {}) : null))
-const filterJson = computed(() => JSON.stringify(props.query?.filter ?? null, null, 2))
+// 數字陣列（例如排除的列號）寫成一行，不要一個數字佔一行
+const filterJson = computed(() => JSON.stringify(props.query?.filter ?? null, null, 2).replace(/\[[\d,\s]+\]/g, (m) => m.replace(/\s+/g, ' ')))
 </script>
 <template>
   <div v-if="query" class="qi" data-testid="query-inspector" :data-purpose="d.purpose || undefined">
@@ -52,5 +53,5 @@ const filterJson = computed(() => JSON.stringify(props.query?.filter ?? null, nu
 .qi-tech dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 14px; margin:8px 0 2px; padding:10px 12px; border:1px dashed var(--line-strong); border-radius:var(--radius); background:var(--surface-2) }
 .qi-tech dt { color:var(--mute) }
 .qi-tech dd { margin:0; min-width:0; overflow-wrap:anywhere }
-.qi-json { margin:0; font-family:var(--mono); font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--ink) }
+.qi-json { margin:0; max-height:220px; overflow:auto; font-family:var(--mono); font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--ink) }
 </style>
