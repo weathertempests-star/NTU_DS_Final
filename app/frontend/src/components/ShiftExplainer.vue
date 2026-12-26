@@ -25,8 +25,8 @@ const ca = mean(A), cb = mean(B)
           <circle :cx="c[0]" :cy="c[1]" r="7" class="ctr" />
           <path :d="`M${c[0] - 3.5} ${c[1]}h7M${c[0]} ${c[1] - 3.5}v7`" class="ctr-x" />
         </g>
-        <text x="76" y="118" text-anchor="middle" class="lab a">前一年</text>
-        <text x="184" y="94" text-anchor="middle" class="lab b">當年</text>
+        <text x="76" y="118" text-anchor="middle" class="lab">前一年</text>
+        <text x="184" y="94" text-anchor="middle" class="lab">當年</text>
       </svg>
       <ol class="steps">
         <li>兩年的論文標題向量各取平均，得到主題重心（⊕）。</li>
@@ -58,15 +58,13 @@ const ca = mean(A), cb = mean(B)
 .ctr { fill:var(--surface); stroke:var(--ink); stroke-width:2 }
 .ctr-x { stroke:var(--ink); stroke-width:1.6 }
 .gap { stroke:var(--ink); stroke-width:1.5; stroke-dasharray:4 3 }
-.lab { font-size:11px; font-weight:700; fill:var(--ink-2) }
-.lab.a { fill:var(--series-count) }
-.lab.b { fill:var(--series-shift) }
+.lab { font-size:12px; font-weight:700; fill:var(--ink-2) }
 .steps { margin:0; padding-left:20px; flex:1; min-width:240px; font-size:14px; line-height:1.7 }
 .levels { margin-top:10px; max-width:420px }
 .levels td:first-child { white-space:nowrap }
 .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:-1px; background:var(--series-shift) }
 .sw.moderate { opacity:.6 }
 .sw.stable { opacity:.3 }
-.tri { color:var(--series-shift); font-size:11px }
+.tri { color:var(--series-shift); font-size:12px }
 .limit { margin:10px 0 6px; padding:8px 10px; border-radius:var(--radius-sm); background:var(--ai-soft); border:1px solid var(--ai-line); font-size:13.5px; color:var(--ink) }
 </style>

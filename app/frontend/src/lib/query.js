@@ -31,7 +31,7 @@ function leaf(field, cond, neg) {
       return { kind: 'label', neg, values: vals, text: pre + vals.join('／'), title: vals.map((v) => nameOf(v) || v).join('／') }
     }
     if (field === 'authors') return { kind: 'author', neg, values: vals, text: `${pre}作者 ${vals.join('／')}` }
-    if (field === 'rows') return { kind: 'other', neg, text: `${pre}指定的 ${vals.length} 篇` }
+    if (field === 'rows') return { kind: 'other', neg, rows: vals.length, text: `${pre}指定的 ${vals.length} 篇` }
     return { kind: 'other', neg, text: `${pre}${field} = ${vals.join('／')}` }
   }
   if (cond && cond.range && field === 'v1_ts') {
@@ -66,7 +66,7 @@ export function describeFilter(filter) {
 
 // 沒有給 purpose 時由 query 推斷：重心查詢 = 代表論文；種子查詢依時間方向分前後
 export function inferPurpose(query) {
-  if (query?.purpose === 'search') return 'search'
+  if (['search', 'recommend'].includes(query?.purpose)) return query.purpose
   const v = String(query?.vector || '')
   if (v.startsWith('centroid')) return 'reps'
   if (v.startsWith('seed')) {
@@ -76,12 +76,15 @@ export function inferPurpose(query) {
   return null
 }
 
+// 首次上傳年份的快速選項：[顯示文字, 起, 迄]
+export const YEAR_RANGES = [['2020 年以後', 2020, null], ['2015–2019', 2015, 2019], ['2010–2014', 2010, 2014], ['2009 年以前', null, 2009]]
+
 const ORDER = { scope: 0, label: 1, author: 1, time: 2, other: 3 }
 export const fmtMs =(ms) => (ms == null ? '' : Number(ms) < 100 ? `${Number(ms).toFixed(1)} ms` : `${Math.round(ms)} ms`)
 
 /**
  * QueryInfo → 白話句。
- * purpose：reps（代表論文）／before（前人研究）／after（後續研究）／search（文字搜尋）；缺少時推斷，推斷不出就用通用句。
+ * purpose：reps（代表論文）／before（前人研究）／after（後續研究）／search（文字搜尋）／recommend（依收藏推薦）；缺少時推斷，推斷不出就用通用句。
  * context（都可省略）：{ shown: 實際列出的篇數, rankBy: 'importance'|'similarity',
  *   authorName: 作者條件要顯示的姓名（filter 裡只有作者 ID）,
  *   importanceCoverage: 候選中有被引排名的比例（後端的 importance_coverage；0 時後端的重排退回相似度順序） }
@@ -118,6 +121,12 @@ export function describeQuery(query, purpose = null, context = {}) {
     const how = query?.mode === 'lexical' ? '標題詞比對（容錯）' : query?.mode === 'vector' ? '向量相似度' : '標題詞比對（容錯）與向量相似度'
     const prior = query?.citation_prior ? '並參考被引數' : ''
     parts.push({ n: eligible }, { t: ` 篇中，依${how}${prior}取前 ` }, { n: k }, { t: ' 篇' })
+  } else if (p === 'recommend') {
+    // 每篇收藏各查一次，名次合併；filter 裡的 not rows 是已收藏的論文（後端 services/recommend.py）
+    if (!tags.some((t) => t.kind === 'label')) tags = [{ kind: 'scope', text: '全 arXiv', title: '不限類別' }, ...tags]
+    tags = tags.map((t) => (t.rows ? { ...t, neg: false, text: `排除已收藏的 ${t.rows} 篇` } : t))
+    parts.push({ t: '在 ' }, { tags }, { t: ' 的 ' }, { n: eligible }, { t: ' 篇中，以最近收藏的 ' }, { n: query?.seeds?.length ?? null })
+    parts.push({ t: ' 篇各查一次標題最相似的論文，合併名次後取前 ' }, { n: cap(ctx.shown ?? query?.requested_k) }, { t: ' 篇' })
   } else {
     const k = cap(query?.requested_k ?? query?.k)
     if (tags.length) parts.push({ t: '在 ' }, { tags }, { t: ' 的 ' })

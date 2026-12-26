@@ -61,6 +61,14 @@
 
 目前已有時間軸快取的類別：cs.CL、cs.CV、cs.LG、stat.ML（含轉變詞），以及 cs.CR、astro-ph（只有排列檢定）。
 
+### 使用者資料（`app/user_data/`，2026-12-24）
+
+| 檔案 | 內容 | 誰寫入 |
+|---|---|---|
+| `accounts.sqlite`（執行中另有 `-wal`、`-shm`） | 帳號、登入狀態、收藏、清單、筆記 | `accounts/` |
+
+**這不是快取，刪掉就無法復原。** 不進 git；位置可用 `USER_DATA_DIR` 改。備份時先停止後端，再複製整個資料夾。
+
 ## 待補
 
 - [x] `v1_ts.npy`：秒級 v1 時間（縱向查詢的前／後判斷需要）。已由 `app/backend/scripts/prepare_data.py` 產生於 `app/data_cache/`
@@ -74,3 +82,4 @@
 | `part1/` | Part I notebook（含輸出）、逐題 CSV、recall–時間圖 | 見 [part1/README.md](../part1/README.md) |
 | `reports/evidence/` | Part II A–C 的執行輸出、逐題 CSV、D 的評估、報告用截圖 | 見 [reports/evidence/README.md](../reports/evidence/README.md) |
 | `app/backend/scripts/eval_app.py` | D 的 E1–E3 | `python -m app.backend.scripts.eval_app` |
+| `app/backend/scripts/eval_recommend.py` | D 的 E8（推薦論文），以及整批與逐一查詢的時間 | `python -m app.backend.scripts.eval_recommend` |

@@ -3,6 +3,7 @@ Dataset/**
 .env.*
 !.env.example
 app/data_cache/
+app/user_data/
 .venv/
 node_modules/
 __pycache__/

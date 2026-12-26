@@ -1,6 +1,6 @@
 # Data Science 期末專案 Wiki — Part II（arXiv · Filtered ANN）
 
-> 最後更新：2026-12-23（Part I 完成、作者時間軸、介面改版、C 在 Windows 的量測） · 範圍：Part II A–D；Part I 見 [part1/README.md](../part1/README.md)；不含分工
+> 最後更新：2026-12-24（收藏、推薦論文與帳號） · 範圍：Part II A–D；Part I 見 [part1/README.md](../part1/README.md)；不含分工
 
 ## 一句話
 
@@ -42,6 +42,7 @@
 | 資料下載與分析 | ✅ 完成（`analysis/arxiv_stats.json`） |
 | 時間軸資料準備（v1 日期、類別／作者、代表作、轉向強度） | ✅ 完成（`analysis/timeline_cache/`） |
 | D 的介面 | ✅ 12/23 依四個文獻探索網站的做法改版，見 [design-references](../docs/design-references.md)；早期設計畫布只供參考 |
+| D 的收藏、推薦論文與帳號 | ✅ 12/24 完成，不登入也能用；見 [04](04-application-d.md) §3.4、評估 E8 在 [07](07-metrics-evaluation.md) |
 | Part I A／B／C | ✅ 480 題：精確 1.0000／1.46 ms；IVF 後過濾 0.8896／3.85 ms；類別分割 IVF（自己的方法）1.0000／0.20 ms，見 [part1](../part1/README.md) |
 | Part II A／B benchmark | ✅ 完成（1,000 題：A recall 1.0000／43.3 ms；B recall 0.3250／1.97 ms；見 [02](02-benchmark-a-b.md)） |
 | Part II C 方法 | ✅ 完成（`FilterRouter`：recall 1.0000／1.22 ms；見 [03](03-method-c.md)） |

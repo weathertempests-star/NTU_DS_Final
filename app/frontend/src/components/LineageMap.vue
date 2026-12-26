@@ -89,7 +89,7 @@ const reason = (p) => props.rel[p.row]?.reason || ''
 .lm-node { display:block; width:100%; text-align:left; font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--c); border-radius:var(--radius-sm); padding:6px 10px; cursor:pointer; transition:border-color .12s,background .12s }
 .lm-node:hover, .lm-node.hot { border-color:var(--c); background:color-mix(in srgb,var(--c) 9%,var(--surface)) }
 .lm-t { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:13px; line-height:1.4 }
-.lm-m { display:flex; gap:8px; align-items:center; font-size:11.5px; color:var(--mute); margin-top:2px }
+.lm-m { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--mute); margin-top:2px }
 .lm-ev { color:var(--good); font-weight:600 }
 .lm-empty { font-size:12.5px; color:var(--mute); padding:8px 10px; border:1px dashed var(--line-strong); border-radius:var(--radius-sm) }
 .lm-same { margin-top:14px; padding-top:12px; border-top:1px dashed var(--line) }

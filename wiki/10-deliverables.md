@@ -9,14 +9,14 @@
 | **12/15** | 簡報 PDF（10 分鐘，重點：D 的動機、使用者需求、解決的問題） |
 | **12/28** | 報告 PDF（≤ 10 頁）、Part II C 程式（`.py`）、影片 mp4（10 分鐘，講 D） |
 
-## 目前狀態（2026-12-23）
+## 目前狀態（2026-12-24）
 
 | 12/28 要交的 | 狀態 |
 |---|---|
 | Part I A–C | ✅ 程式與結果完成（[part1/README.md](../part1/README.md)） |
 | Part II A–C | ✅ 兩組各 1,000 題的證據在 [reports/evidence](../reports/evidence/README.md) |
 | Part II C 的 `.py` | ✅ `Term_Project_Part_II_my_method.py`，邊界與對抗測試通過 |
-| D 原型 | ✅ 介面改版與作者時間軸完成 |
+| D 原型 | ✅ 介面改版、作者時間軸、收藏與推薦論文、帳號完成 |
 | 報告 PDF（≤ 10 頁） | ⬜ 未寫 |
 | 影片 mp4（10 分鐘） | ⬜ 未錄；點擊路徑見 [runbook](../docs/demo-runbook.md) |
 
@@ -62,7 +62,7 @@ Part II 部分需包含：
 - [ ] A／B／C 的執行證據（圖檔已備：`reports/evidence/part2_abc_*.png`）
 - [ ] 查詢時間與 recall（同上，含依符合筆數分組的表）
 - [ ] C 的方法說明、參數、recall–latency 圖（[03](03-method-c.md)、`reports/evidence/part2_recall_latency.png`）
-- [ ] D 的設計、評估結果（E1–E5、E7，見 [07](07-metrics-evaluation.md)）
+- [ ] D 的設計、評估結果（E1–E3、E7、E8，見 [07](07-metrics-evaluation.md)）
 - [ ] 轉向指標的 A／B 對照表與限制段落（[評估報告](../reports/2026-12-11-shift-metric-evaluation.md) §5 可直接用）
 - [ ] 限制（見 [08](08-findings-limitations.md)，含 L11–L15）
 
@@ -80,6 +80,6 @@ Part II 部分需包含：
 ## 影片（8 分）— 12/28
 
 - [ ] 10 分鐘 mp4，內容聚焦 D
-- [ ] 實際操作畫面：選類別 → 時間軸 → 代表作 → 縱向查詢 → 查詢檢視器；時間夠再加作者時間軸
+- [ ] 實際操作畫面：選類別 → 時間軸 → 代表作 → 縱向查詢 → 查詢檢視器；時間夠再加作者時間軸、收藏與推薦論文（不需要登入）
 - [ ] 說明 OpenAlex 的角色（引用證據、重要程度、作者 ID）
 - [ ] 顯示實測查詢時間

@@ -7,4 +7,14 @@ const asEntity = (v) => (typeof v === 'string' ? { type: 'category', id: v, labe
 export const journey = reactive({ entity: asEntity(saved.entity ?? saved.category), year: saved.year || null, titles: saved.titles || {} })
 watch(journey, (j) => { try { sessionStorage.setItem(KEY, JSON.stringify(j)) } catch (e) {} }, { deep: true })
 export function remember(row, title) { if (row != null && title) journey.titles[row] = title }
+// 種子論文在麵包屑上的位置：剛看的時間軸包含這篇就沿用，否則改成它的第一個類別；年份不同就不寫年份
+export function placeSeed(seed, authors = []) {
+  const e = journey.entity
+  if (!e || !(e.type === 'author' ? authors.some((a) => a.id === e.id) : seed.labels.includes(e.id))) {
+    const id = seed.labels[0]
+    journey.entity = id ? { type: 'category', id, label: id } : null
+    journey.year = null
+  } else if (journey.year !== Number(String(seed.v1).slice(0, 4))) journey.year = null
+}
+export function leaveJourney() { journey.entity = null; journey.year = null }
 export const titleOf = (row) => journey.titles[row] || `論文 #${row}`

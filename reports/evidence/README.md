@@ -11,6 +11,7 @@
 | `part2_abc_*_run2.*` | 同樣兩組再跑一次 |
 | `part2_variants_q0-999.*` | C 的壓縮碼位元數與精排名次變體 |
 | `part2_d_eval.txt` | D 的 E1–E3 |
+| `part2_d_recommend.txt` | D 的 E8（推薦論文），以及整批與逐一查詢的時間（12/24） |
 | `part2_recall_latency.png`、`part2_by_selectivity.png` | 圖，由上面的 CSV 產生 |
 
 `*.png` 的文字圖由 `python reports/evidence/make_figures.py` 從 `.txt` 產生，只略過中間的進度列。
@@ -34,5 +35,6 @@ python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --check-filter 50
 python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --threads 8 --plugin Term_Project_Part_II_my_method.py
 python Term_Project_Part_II_filtered_bench.py Dataset/arxiv --queries 1000 --offset 1000 --threads 8 --plugin Term_Project_Part_II_my_method.py
 python -m app.backend.scripts.eval_app
+python -m app.backend.scripts.eval_recommend
 python reports/evidence/make_figures.py
 ```

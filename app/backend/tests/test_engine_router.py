@@ -96,6 +96,38 @@ def test_small_filter_uses_exact_path(store, router, exact):
     assert a.rows.tolist() == b.rows.tolist()
 
 
+def test_many_queries_match_one_by_one(store, router):
+    """批次查詢只是省下重複計算：符合筆數、路線、列與分數都要和逐一查詢相同。"""
+    rng = np.random.default_rng(3)
+    drop = sorted(rng.choice(store.n, 3000, replace=False).tolist())
+    filters = [*shapes(store, rng), {"not": {"rows": {"match": {"any": drop}}}},
+               {"and": [{"labels": {"match": {"value": "cs.LG"}}}, {"not": {"rows": {"match": {"any": drop}}}}]},
+               {"rows": {"match": {"any": drop[:300]}}}, {"labels": {"match": {"value": "no.such-label"}}}]
+    paths = set()
+    for flt in filters:
+        Q = store.X[rng.integers(0, store.n, 5)]
+        many = router.search_many(Q, flt, 30)
+        assert len(many) == 5
+        for q, a in zip(Q, many):
+            b = router.search(q, flt, 30)
+            assert (a.eligible, a.engine, a.rows.tolist()) == (b.eligible, b.engine, b.rows.tolist())
+            np.testing.assert_array_equal(a.scores, b.scores)
+            paths.add(a.engine)
+    assert paths == {"router/pca96", "router/exact"}
+
+
+def test_many_queries_edge_cases(store, router):
+    zero = np.zeros(store.X.shape[1], np.float32)
+    assert router.search_many(store.X[:0], None, 5) == []
+    assert [r.rows.tolist() for r in router.search_many(np.stack([zero, zero]), None, 2)] == [[0, 1], [0, 1]]
+    with pytest.raises(ValueError):
+        router.search_many(np.stack([zero, zero + np.nan]), None, 5)
+    building = RouterEngine(store, background=True)
+    building.status = "building"
+    got = building.search_many(store.X[[5, 6]], None, 5)
+    assert [r.engine for r in got] == ["router/exact (building)"] * 2
+
+
 def test_empty_filter_and_bad_query(store, router):
     flt = {"labels": {"match": {"value": "no.such-label"}}}
     res = router.search(store.X[0], flt, 10)

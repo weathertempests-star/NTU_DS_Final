@@ -5,11 +5,13 @@
       {"labels": {"match": {"value": "cs.CL"}}},            # 也接受 {"any": [...]}（任一類別）
       {"v1_ts": {"range": {"gt": 1402426697, "lt": 1500000000}}},
       {"authors": {"match": {"value": "A5075009432"}}},     # OpenAlex 作者 ID；需先建作者索引
-      {"rows": {"match": {"any": [1, 2, 3]}}}
+      {"rows": {"match": {"any": [1, 2, 3]}}},
+      {"not": {"rows": {"match": {"any": [7, 8]}}}}         # 排除；not 裡面可以是單一條件或 {"and": [...]}
     ]}
 
 支援欄位：labels（keyword，用 CSR posting list）、v1_ts／update_date_ts（數值，gt/gte/lt/lte，
-用預先排序的 argsort + searchsorted）、authors（作者索引的 posting list）、rows（明列的 row 集合）。數值缺值（−1）不符合任何範圍。
+用預先排序的 argsort + searchsorted）、authors（作者索引的 posting list）、rows（明列的 row 集合）。數值缺值（−1）不符合任何範圍，
+所以「not 範圍」會包含缺值的列（與 Qdrant 的 must_not 相同）。
 不認得的欄位或運算子一律 raise ValueError。
 
 求值方式：每個條件先估計筆數（posting 長度、searchsorted 區間長度、rows 長度都是 O(log N) 以內），
@@ -113,6 +115,31 @@ class _RangeCond:
         return (v >= self.lo) & (v <= self.hi)
 
 
+class _NotCond:
+    """否定：排除同時符合 conds 全部條件的列。"""
+
+    def __init__(self, store, conds: list):
+        self.n, self.conds = store.n, conds
+
+    def count(self) -> int:
+        """單一條件時是確切筆數；多個條件時是下界（只用來決定先展開哪個條件，不影響結果）。"""
+        return self.n - min(c.count() for c in self.conds)
+
+    def rows(self) -> np.ndarray:
+        if len(self.conds) == 1:
+            keep = np.ones(self.n, dtype=bool)
+            keep[self.conds[0].rows()] = False
+            return np.flatnonzero(keep).astype(np.int64, copy=False)
+        rows = np.arange(self.n, dtype=np.int64)
+        return rows[self.test(rows)]
+
+    def test(self, rows: np.ndarray) -> np.ndarray:
+        hit = np.ones(len(rows), dtype=bool)
+        for c in self.conds:
+            hit &= c.test(rows)
+        return ~hit
+
+
 def _parse_condition(store, field: str, spec) -> list:
     if not isinstance(spec, dict) or len(spec) != 1:
         raise ValueError(f"condition on {field!r} must have exactly one of 'match' or 'range'")
@@ -182,6 +209,11 @@ def parse_filter(store, flt) -> list:
                 if not isinstance(item, dict):
                     raise ValueError("each condition must be an object")
                 conds.extend(parse_filter(store, item))
+        elif key == "not":
+            inner = parse_filter(store, val) if isinstance(val, dict) else []
+            if not inner:
+                raise ValueError("'not' must be an object with at least one condition")
+            conds.append(_NotCond(store, inner))
         else:                                   # 單一條件也可直接放在最外層
             conds.extend(_parse_condition(store, key, val))
     return conds

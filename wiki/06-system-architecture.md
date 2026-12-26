@@ -31,15 +31,22 @@ app/backend/
 │   ├── timeline.py      # 每年篇數、排列檢定、轉向程度、代表作、合併 terms／eras、compare
 │   ├── terms.py         # 轉變詞、時期、兩段比較（batch2）
 │   ├── authors.py       # 作者搜尋、簡介、論文的作者清單（12/23）
+│   ├── search.py        # 文字搜尋（12/14）、共用的 filter 組合與名次合併
+│   ├── recommend.py     # 推薦論文：每篇收藏各查一次再合併（12/24）
 │   └── vertical.py      # 縱向查詢（前／後）、去重
+├── accounts/            # 帳號與收藏（12/24）
+│   ├── db.py            # SQLite 連線與資料表（USER_DATA_DIR/accounts.sqlite）
+│   ├── security.py      # 密碼雜湊（scrypt）、token、救援碼、試錯次數限制；只用標準函式庫
+│   ├── users.py         # 註冊、登入、session、重設密碼、刪除帳號
+│   └── library.py       # 收藏、筆記、清單、匯入；依 arXiv ID 對到目前的列
 ├── openalex/
 │   ├── crawler.py       # 背景抓取（免費 DOI 端點、限速、花費檢查）
 │   ├── live.py          # 即時補抓（batch2）
 │   ├── store.py         # importance、citation_evidence、label_coverage、百分位保護
 │   ├── common.py、report.py
 ├── llm/                 # service.py（Claude 呼叫、驗證重試）、tasks.py（各任務 prompt 與 schema）、cache.py（SQLite）
-├── scripts/             # prepare_data.py、make_subset.py、build_title_index.py、build_abstract_terms.py、build_author_index.py、eval_app.py
-└── api/                 # core.py、timeline.py、vertical.py、llm.py、openalex.py
+├── scripts/             # prepare_data.py、make_subset.py、build_title_index.py、build_abstract_terms.py、build_author_index.py、bench_router.py、eval_app.py、eval_recommend.py
+└── api/                 # core.py、timeline.py、vertical.py、search.py、llm.py、openalex.py、auth.py、library.py、saved.py
 ```
 
 每個函式只做一件事；`engine/` 與 Part C 交件的程式共用同一套邏輯。
@@ -64,8 +71,25 @@ app/backend/
 | POST | `/api/llm/parse-query` | `text` | 首頁自然語言搜尋 → 類別與年份 |
 | GET | `/api/openalex/coverage` | `labels`（逗號分隔） | 各類別的 total、fetched、ok、coverage |
 | POST | `/api/openalex/enrich` | `rows`（1–60 筆）、`seed_row` | 補抓後的 `importance`、`evidence`、`fetched`、`offline` |
+| POST | `/api/saved/resolve` | `items`（`kind`、`key`、`row`；最多 200 筆） | 收藏項目的最新內容，順序相同；資料裡沒有的是 `null`。不需登入 |
+| POST | `/api/saved/recommend` | `seeds`（1–12 個 row）、`exclude`、`category`、`year_from`、`year_to`、`k`（預設 20） | 推薦論文 + 查詢檢視器資料。不需登入 |
+| GET、POST、PATCH、DELETE | `/api/auth/*` | 見契約 | 註冊、登入、登出、重設與變更密碼、救援碼、裝置、刪除帳號 |
+| GET、PUT、POST、PATCH、DELETE | `/api/library/*` | 見契約 | 收藏、筆記、清單、匯入；都要登入 |
 
-batch2 新增端點的詳細規則見 `docs/contracts/part-d.md` 末尾的「batch2 增補」；OpenAlex 端點見 [05](05-openalex.md)。
+batch2 新增端點的詳細規則見 `docs/contracts/part-d.md` 末尾的「batch2 增補」；OpenAlex 端點見 [05](05-openalex.md)；帳號與收藏的格式、錯誤代碼、上限見同一份契約的「帳號與收藏增補」。
+
+### 帳號與收藏的設計（2026-12-24）
+
+| 項目 | 做法 |
+|---|---|
+| 儲存 | 自己一個 SQLite（`app/user_data/`），和可以重建的 `data_cache/` 分開。不進 git |
+| 個資 | 只有帳號與顯示名稱；不收 email，不存 IP 與完整的 User-Agent（裝置名稱只存「Chrome・Windows」這種摘要） |
+| 密碼 | scrypt（N = 2^15、r = 8、p = 3）加鹽；救援碼與登入 token 只存 SHA-256 |
+| 登入狀態 | HttpOnly、SameSite=Strict 的 cookie，前端程式讀不到。保持登入 30 天，否則閒置 12 小時失效 |
+| 跨站請求 | 會改資料的請求只接受同源（`Sec-Fetch-Site`，或比對 `Origin` 與 `Host`） |
+| 猜密碼 | 同一帳號＋同一來源 15 分鐘試錯 5 次就暫停；帳號不存在時也做一次雜湊，回應時間看不出帳號存不存在 |
+| 收藏的鍵 | 論文用 arXiv ID，不用列號：資料重建後列號可能改變，讀取時再依 ID 對回正確的列 |
+| 前端的狀態 | `src/lib/account.js`（目前使用者）、`src/lib/library.js`（收藏）。先改畫面再依序送出，失敗就還原並說明；等待期間換了使用者時，不採用回應 |
 
 ### LLM 任務的版本號（`app/backend/llm/tasks.py`）
 
@@ -134,6 +158,13 @@ batch2 新增端點的詳細規則見 `docs/contracts/part-d.md` 末尾的「bat
   - `categories.js`：`coverageChip`。
   - 其他：`format.js`、`journey.js`、`theme.js`。
 - **API 呼叫：** 統一在 `src/api.js`。
+
+12/24 新增（收藏、推薦論文、帳號）：
+
+- **頁面：** `Library.vue`（`/library`）、`Login.vue`（`/login`、`/register`、`/recover` 共用）、`Account.vue`（`/account`）、`NotFound.vue`。
+- **元件：** `SaveButton`（收藏鈕）、`SavedItem`（收藏頁的一列）、`ListPicker`（加入清單）、`Recommend`（推薦論文）、`CopyBib`（複製 BibTeX）、`NoticeBar`（左下角的短訊息）、`AccountMenu`（頂列右側）、`FormField`、`RecoveryCode`、`AiParse`（搜尋框裡的 AI 解析）。
+- **lib：** `account.js`、`library.js`、`exporting.js`（BibTeX、JSON、剪貼簿）、`notice.js`、`popover.js`、`title.js`。
+- **mock：** `mock/accounts.js`，帳號與收藏端點的模擬，格式依契約。
 
 ## 資料載入與預處理
 

@@ -62,16 +62,14 @@ def label_matrix(row_labels):
     return vocab, idx, M
 
 
-def reference(store, label_matrix, flt):
-    """逐列判斷的參考實作；沒有條件時回 None。"""
+def reference_mask(store, label_matrix, conds):
     _, idx, M = label_matrix
-    conds = flt.get("and", []) if flt else []
-    if not conds:
-        return None
     mask = np.ones(store.n, dtype=bool)
     for cond in conds:
         (field, spec), = cond.items()
-        if field == "labels":
+        if field == "not":
+            m = ~reference_mask(store, label_matrix, spec["and"] if "and" in spec else [spec])
+        elif field == "labels":
             body = spec["match"]
             labs = [body["value"]] if "value" in body else body["any"]
             m = np.zeros(store.n, dtype=bool)
@@ -88,7 +86,13 @@ def reference(store, label_matrix, flt):
             ids = [r for r in spec["match"]["any"] if 0 <= r < store.n]
             m[ids] = True
         mask &= m
-    return np.flatnonzero(mask)
+    return mask
+
+
+def reference(store, label_matrix, flt):
+    """逐列判斷的參考實作；沒有條件時回 None。"""
+    conds = flt.get("and", []) if flt else []
+    return np.flatnonzero(reference_mask(store, label_matrix, conds)) if conds else None
 
 
 def random_value(rng, values):
@@ -131,6 +135,16 @@ def random_filter(rng, store, vocab):
     return {"and": conds}
 
 
+def negate_some(rng, flt):
+    """把部分條件改成 not：單一條件或 {"and": [...]}，偶爾兩層。"""
+    out = []
+    for cond in flt["and"]:
+        u = rng.random()
+        out.append(cond if u < 0.4 else {"not": cond} if u < 0.7 else {"not": {"and": [cond, *flt["and"][:1]]}} if u < 0.9
+                   else {"not": {"not": cond}})
+    return {"and": out}
+
+
 def check(store, label_matrix, flt):
     got = eligible_rows(store, flt)
     ref = reference(store, label_matrix, flt)
@@ -150,6 +164,26 @@ def test_random_filters_match_reference(request, which, label_matrix):
     sizes = [check(s, label_matrix, random_filter(rng, s, vocab)) for _ in range(N_RANDOM)]
     assert sizes.count(0) >= 10                               # 有足夠的空結果
     assert sum(1 for x in sizes if x > 50_000) >= 10          # 也有大結果
+
+
+@pytest.mark.parametrize("which", ["store", "store_missing"])
+def test_random_negations_match_reference(request, which, label_matrix):
+    s = request.getfixturevalue(which)
+    rng = np.random.default_rng(77 + (which == "store_missing"))
+    sizes = [check(s, label_matrix, negate_some(rng, random_filter(rng, s, label_matrix[0]))) for _ in range(N_RANDOM)]
+    assert sum(1 for x in sizes if x > 50_000) >= 10 and sum(1 for x in sizes if x < 1000) >= 10
+
+
+def test_not_excludes_rows(store, store_missing, label_matrix):
+    cl = store.label_rows("cs.CL")
+    gone = [int(r) for r in cl[:5]]
+    left = eligible_rows(store, {"and": [{"labels": {"match": {"value": "cs.CL"}}}, {"not": {"rows": {"match": {"any": gone}}}}]})
+    assert np.array_equal(left, cl[5:])
+    everything_else = eligible_rows(store, {"not": {"rows": {"match": {"any": gone}}}})      # 只有 not 一個條件
+    assert len(everything_else) == store.n - 5 and not np.isin(gone, everything_else).any()
+    # 缺值不符合範圍，所以會被 not 選到
+    missing = np.flatnonzero(store_missing.v1_ts == -1)
+    assert np.array_equal(eligible_rows(store_missing, {"not": {"v1_ts": {"range": {"gte": 0}}}}), missing)
 
 
 @pytest.mark.parametrize("field", ["v1_ts", "update_date_ts"])
@@ -228,6 +262,10 @@ def test_rows_and_bare_condition(store, label_matrix):
     {"and": ["cs.CL"]},
     {"or": [{"labels": {"match": {"value": "cs.CL"}}}]},             # 不支援 or
     {"must": [{"labels": {"match": {"value": "cs.CL"}}}]},
+    {"not": {}},                                                     # not 裡面沒有條件
+    {"not": {"and": []}},
+    {"not": [{"labels": {"match": {"value": "cs.CL"}}}]},            # not 要是物件
+    {"and": [{"not": {"labels": {"match": {"value": 3}}}}]},
     "cs.CL",
 ])
 def test_invalid_filters_raise(store, flt):
